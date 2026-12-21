@@ -114,7 +114,8 @@ namespace Dl
         // ------------------------------------------------------------------ reading aria2's state
         static void PollLoop()
         {
-            Dictionary<string, Download> before = null;
+            // empty at first: a download that's already finished at the first reading still gets its log line
+            var before = new Dictionary<string, Download>();
             int failures = 0;
             while (!stopping)
             {
@@ -136,7 +137,7 @@ namespace Dl
                     continue;
                 }
                 var now = s.All.ToDictionary(d => d.Gid);
-                if (before != null) Changes(before, now);
+                Changes(before, now);
                 before = now;
                 TrackBatch(s);
                 last = s;
