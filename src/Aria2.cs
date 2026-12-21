@@ -1,0 +1,512 @@
+// dl.exe - aria2 underneath: starts aria2c.exe hidden (JSON-RPC on 127.0.0.1 only, with a random secret, saving its
+// queue in a session file) and talks to it. Also the download model the windows show.
+// C# 5 only (built with the csc.exe that ships with Windows).
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Web.Script.Serialization;
+
+namespace Dl
+{
+    public class Aria2Exception : Exception
+    {
+        public readonly int Code;
+        public Aria2Exception(int code, string message) : base(message) { Code = code; }
+    }
+
+    /// <summary>JSON-RPC client for one aria2c.</summary>
+    public class Rpc
+    {
+        public readonly string Url, Secret;
+        public int TimeoutMs = 5000;
+        public static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue, RecursionLimit = 64 };
+
+        public Rpc(int port, string secret) { Url = "http://127.0.0.1:" + port + "/jsonrpc"; Secret = secret; }
+
+        object Post(string method, object parameters)
+        {
+            string body = Json.Serialize(new Dictionary<string, object> { { "jsonrpc", "2.0" }, { "id", "dl" }, { "method", method }, { "params", parameters } });
+            var req = (HttpWebRequest)WebRequest.Create(Url);
+            req.Method = "POST";
+            req.ContentType = "application/json";
+            req.Proxy = null;                       // localhost: never through a proxy
+            req.Timeout = TimeoutMs;
+            req.ReadWriteTimeout = TimeoutMs;
+            byte[] data = Encoding.UTF8.GetBytes(body);
+            req.ContentLength = data.Length;
+            using (var s = req.GetRequestStream()) s.Write(data, 0, data.Length);
+            string text;
+            try
+            {
+                using (var resp = (HttpWebResponse)req.GetResponse())
+                using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8)) text = rd.ReadToEnd();
+            }
+            catch (WebException ex)
+            {
+                // aria2 answers errors with HTTP 400 and a JSON error object
+                if (ex.Response == null) throw;
+                using (var rd = new StreamReader(ex.Response.GetResponseStream(), Encoding.UTF8)) text = rd.ReadToEnd();
+            }
+            var d = Json.DeserializeObject(text) as Dictionary<string, object>;
+            if (d == null) throw new Aria2Exception(-1, "aria2 sent an answer dl doesn't understand.");
+            object err;
+            if (d.TryGetValue("error", out err))
+            {
+                var e = err as Dictionary<string, object>;
+                throw new Aria2Exception(e != null && e.ContainsKey("code") ? Convert.ToInt32(e["code"]) : -1, e != null && e.ContainsKey("message") ? Convert.ToString(e["message"]) : "aria2 error");
+            }
+            object result;
+            return d.TryGetValue("result", out result) ? result : null;
+        }
+
+        public object Call(string method, params object[] args)
+        {
+            var list = new List<object> { "token:" + Secret };
+            list.AddRange(args);
+            return Post(method, list);
+        }
+
+        /// <summary>Several calls in one request (system.multicall). Each result is the value, or an Aria2Exception.</summary>
+        public object[] Multi(params object[][] calls)
+        {
+            var list = new List<object>();
+            foreach (var c in calls)
+            {
+                var ps = new List<object> { "token:" + Secret };
+                ps.AddRange(c.Skip(1));
+                list.Add(new Dictionary<string, object> { { "methodName", c[0] }, { "params", ps } });
+            }
+            var res = Post("system.multicall", new object[] { list }) as object[];
+            var outp = new object[calls.Length];
+            for (int i = 0; i < calls.Length; i++)
+            {
+                object r = res != null && i < res.Length ? res[i] : null;
+                var arr = r as object[];
+                var fault = r as Dictionary<string, object>;
+                if (arr != null && arr.Length > 0) outp[i] = arr[0];
+                else if (fault != null) outp[i] = new Aria2Exception(fault.ContainsKey("code") ? Convert.ToInt32(fault["code"]) : -1, Convert.ToString(fault.ContainsKey("message") ? fault["message"] : "aria2 error"));
+                else outp[i] = null;
+            }
+            return outp;
+        }
+
+        // ------------------------------------------------------------------ the calls dl uses
+        public string AddUri(IList<string> uris, Dictionary<string, string> options, int position)
+        {
+            return position >= 0 ? (string)Call("aria2.addUri", uris.ToArray(), options, position) : (string)Call("aria2.addUri", uris.ToArray(), options);
+        }
+        public string AddTorrent(byte[] torrent, Dictionary<string, string> options, int position)
+        {
+            string b64 = Convert.ToBase64String(torrent);
+            return position >= 0 ? (string)Call("aria2.addTorrent", b64, new string[0], options, position) : (string)Call("aria2.addTorrent", b64, new string[0], options);
+        }
+        public List<string> AddMetalink(byte[] metalink, Dictionary<string, string> options, int position)
+        {
+            string b64 = Convert.ToBase64String(metalink);
+            var r = position >= 0 ? Call("aria2.addMetalink", b64, options, position) : Call("aria2.addMetalink", b64, options);
+            var arr = r as object[];
+            return arr == null ? new List<string>() : arr.Select(x => Convert.ToString(x)).ToList();
+        }
+        public void Pause(string gid) { Call("aria2.forcePause", gid); }
+        public void Unpause(string gid) { Call("aria2.unpause", gid); }
+        public void PauseAll() { Call("aria2.forcePauseAll"); }
+        public void UnpauseAll() { Call("aria2.unpauseAll"); }
+        public void Remove(string gid) { Call("aria2.forceRemove", gid); }
+        public void RemoveResult(string gid) { Call("aria2.removeDownloadResult", gid); }
+        public void PurgeResults() { Call("aria2.purgeDownloadResult"); }
+        public int ChangePosition(string gid, int pos, string how) { return Convert.ToInt32(Call("aria2.changePosition", gid, pos, how)); }
+        public void ChangeGlobalOption(Dictionary<string, string> options) { Call("aria2.changeGlobalOption", options); }
+        public void SaveSession() { Call("aria2.saveSession"); }
+        public void Shutdown() { Call("aria2.shutdown"); }
+        public void ForceShutdown() { Call("aria2.forceShutdown"); }
+        public string Version()
+        {
+            var d = Call("aria2.getVersion") as Dictionary<string, object>;
+            return d != null && d.ContainsKey("version") ? Convert.ToString(d["version"]) : "";
+        }
+        public Download Status(string gid) { return Download.From(Call("aria2.tellStatus", gid, Download.Keys) as Dictionary<string, object>); }
+
+        /// <summary>Everything in one request: running, waiting (and paused), finished, and the totals.</summary>
+        public Snapshot Snapshot()
+        {
+            var r = Multi(
+                new object[] { "aria2.tellActive", Download.Keys },
+                new object[] { "aria2.tellWaiting", 0, 1000, Download.Keys },
+                new object[] { "aria2.tellStopped", 0, 1000, Download.Keys },
+                new object[] { "aria2.getGlobalStat" });
+            foreach (var x in r) if (x is Aria2Exception) throw (Aria2Exception)x;
+            var s = new Snapshot { Ok = true };
+            s.Active = List(r[0]);
+            s.Waiting = List(r[1]);
+            for (int i = 0; i < s.Waiting.Count; i++) s.Waiting[i].Position = i;
+            s.Stopped = List(r[2]);
+            var g = r[3] as Dictionary<string, object>;
+            if (g != null) { s.Speed = Download.Long(g, "downloadSpeed"); s.UpSpeed = Download.Long(g, "uploadSpeed"); }
+            return s;
+        }
+
+        static List<Download> List(object o)
+        {
+            var arr = o as object[];
+            var list = new List<Download>();
+            if (arr != null) foreach (var x in arr) { var d = Download.From(x as Dictionary<string, object>); if (d != null) list.Add(d); }
+            return list;
+        }
+    }
+
+    /// <summary>One download as aria2 reports it.</summary>
+    public class Download
+    {
+        public static readonly string[] Keys = { "gid", "status", "totalLength", "completedLength", "uploadLength", "downloadSpeed", "uploadSpeed", "connections",
+                                                 "numSeeders", "seeder", "errorCode", "errorMessage", "followedBy", "following", "belongsTo", "dir", "files", "bittorrent", "infoHash" };
+
+        public string Gid = "", Status = "", Dir = "", ErrorCode = "", ErrorMessage = "", InfoHash = "", Following = "", BelongsTo = "", TorrentName = "";
+        public long Total, Done, Uploaded, Speed, UpSpeed;
+        public int Connections, Seeders, Position = -1;
+        public bool Seeder, IsTorrent, IsMetadata;
+        public List<string> FollowedBy = new List<string>();
+        public List<string> Paths = new List<string>();      // the files (selected ones)
+        public List<string> Uris = new List<string>();       // the links of the first file
+
+        public static long Long(Dictionary<string, object> d, string k)
+        {
+            object v; long n;
+            return d != null && d.TryGetValue(k, out v) && v != null && long.TryParse(Convert.ToString(v), out n) ? n : 0;
+        }
+        static string Str(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v != null ? Convert.ToString(v) : ""; }
+
+        public static Download From(Dictionary<string, object> d)
+        {
+            if (d == null) return null;
+            var x = new Download
+            {
+                Gid = Str(d, "gid"), Status = Str(d, "status"), Dir = Str(d, "dir"),
+                Total = Long(d, "totalLength"), Done = Long(d, "completedLength"), Uploaded = Long(d, "uploadLength"),
+                Speed = Long(d, "downloadSpeed"), UpSpeed = Long(d, "uploadSpeed"),
+                Connections = (int)Long(d, "connections"), Seeders = (int)Long(d, "numSeeders"), Seeder = Str(d, "seeder") == "true",
+                ErrorCode = Str(d, "errorCode"), ErrorMessage = Str(d, "errorMessage"), InfoHash = Str(d, "infoHash"),
+                Following = Str(d, "following"), BelongsTo = Str(d, "belongsTo")
+            };
+            object fb;
+            if (d.TryGetValue("followedBy", out fb) && fb is object[]) x.FollowedBy = ((object[])fb).Select(o => Convert.ToString(o)).ToList();
+            object files;
+            if (d.TryGetValue("files", out files) && files is object[])
+            {
+                bool first = true;
+                foreach (var fo in (object[])files)
+                {
+                    var f = fo as Dictionary<string, object>;
+                    if (f == null) continue;
+                    string path = Str(f, "path");
+                    if (path.StartsWith("[METADATA]")) x.IsMetadata = true;
+                    else if (Str(f, "selected") != "false" && path.Length > 0) x.Paths.Add(path.Replace('/', '\\'));
+                    if (first)
+                    {
+                        object uris;
+                        if (f.TryGetValue("uris", out uris) && uris is object[])
+                            foreach (var uo in (object[])uris) { string u = Str(uo as Dictionary<string, object>, "uri"); if (u.Length > 0 && !x.Uris.Contains(u)) x.Uris.Add(u); }
+                        first = false;
+                    }
+                }
+            }
+            object bt;
+            if (d.TryGetValue("bittorrent", out bt) && bt is Dictionary<string, object>)
+            {
+                x.IsTorrent = true;
+                object info;
+                if (((Dictionary<string, object>)bt).TryGetValue("info", out info)) x.TorrentName = Str(info as Dictionary<string, object>, "name");
+            }
+            if (x.InfoHash.Length > 0) x.IsTorrent = true;
+            return x;
+        }
+
+        public double Pct { get { return Total > 0 ? Math.Min(100.0, Done * 100.0 / Total) : (Status == "complete" ? 100 : 0); } }
+        public bool IsActive { get { return Status == "active"; } }
+        public bool IsWaiting { get { return Status == "waiting"; } }
+        public bool IsPaused { get { return Status == "paused"; } }
+        public bool IsComplete { get { return Status == "complete"; } }
+        public bool IsError { get { return Status == "error"; } }
+        public bool IsRemoved { get { return Status == "removed"; } }
+        /// <summary>A finished torrent that is still sharing (uploading) its pieces.</summary>
+        public bool IsSeeding { get { return IsActive && IsTorrent && Seeder && !IsMetadata; } }
+        /// <summary>Not finished yet: running, waiting or paused (a seeding torrent is finished).</summary>
+        public bool Unfinished { get { return !(IsMetadata && FollowedBy.Count > 0) && ((IsActive && !IsSeeding) || IsWaiting || IsPaused); } }
+
+        /// <summary>The name the lists show.</summary>
+        public string Name
+        {
+            get
+            {
+                if (TorrentName.Length > 0) return TorrentName;
+                if (IsMetadata) return Uris.Count > 0 ? Links.NameOf(Uris[0]) : "Magnet link";
+                if (Paths.Count > 0)
+                {
+                    string leaf = Util.Leaf(Paths[0]);
+                    return Paths.Count == 1 ? leaf : leaf + " and " + (Paths.Count - 1) + " more";
+                }
+                if (Uris.Count > 0) return Links.NameOf(Uris[0]);
+                return "Download " + Gid;
+            }
+        }
+
+        /// <summary>The file (one file) or folder (a torrent with several files) the download writes.</summary>
+        public string Target
+        {
+            get
+            {
+                if (Paths.Count == 1) return Paths[0];
+                if (IsTorrent && TorrentName.Length > 0 && Dir.Length > 0) return Path.Combine(Dir.Replace('/', '\\'), TorrentName).Replace('/', '\\');
+                return Paths.Count > 0 ? Paths[0] : "";
+            }
+        }
+
+        public string Link { get { return Uris.Count > 0 ? Uris[0] : (InfoHash.Length > 0 ? "magnet:?xt=urn:btih:" + InfoHash : ""); } }
+
+        /// <summary>Plain words for aria2's exit codes (the full message from aria2 is in the log).</summary>
+        public static string ErrorText(string code, string message)
+        {
+            switch (code)
+            {
+                case "2": return "The server stopped answering (time-out)";
+                case "3": return "The file wasn't found on the server";
+                case "4": return "The file wasn't found on the server (several tries)";
+                case "5": return "The download was slower than the lowest speed allowed";
+                case "6": return "Network problem - the connection broke or couldn't be made";
+                case "7": return "dl was closed before this finished";
+                case "8": return "The server can't resume this download, and part of it is already here";
+                case "9": return "There isn't enough free disk space";
+                case "11": return "The same file is already being downloaded";
+                case "12": return "The same torrent is already being downloaded";
+                case "13": return "A file with this name already exists";
+                case "14": case "15": case "16": case "17": return "The file couldn't be written - check the folder and its permissions";
+                case "18": return "The folder couldn't be created";
+                case "19": return "The server's name couldn't be found (DNS)";
+                case "20": return "The metalink file couldn't be read";
+                case "21": return "The FTP server refused a command";
+                case "22": return "The server sent an answer that isn't valid";
+                case "23": return "The server redirected too many times";
+                case "24": return "The server asked for a user name and password";
+                case "25": case "26": return "The torrent file is damaged";
+                case "27": return "The magnet link isn't valid";
+                case "28": return "An aria2 option is wrong";
+                case "29": return "The server is busy or out of service";
+                case "32": return "The file's checksum doesn't match - it may be damaged";
+            }
+            if (!string.IsNullOrEmpty(message)) return message;
+            return string.IsNullOrEmpty(code) ? "It failed" : "It failed (aria2 error " + code + ")";
+        }
+    }
+
+    public class Snapshot
+    {
+        public bool Ok;
+        public string Error = "";
+        public List<Download> Active = new List<Download>(), Waiting = new List<Download>(), Stopped = new List<Download>();
+        public long Speed, UpSpeed;
+
+        public IEnumerable<Download> All { get { return Active.Concat(Waiting).Concat(Stopped); } }
+
+        /// <summary>What the list shows, in order: running, then the queue (in its order), then finished ones, newest first.
+        /// A magnet link's metadata step disappears once the real download it turned into has started.</summary>
+        public List<Download> Rows()
+        {
+            var rows = new List<Download>();
+            rows.AddRange(Active.Where(d => !(d.IsMetadata && d.FollowedBy.Count > 0)));
+            rows.AddRange(Waiting);
+            rows.AddRange(Enumerable.Reverse(Stopped).Where(d => !(d.IsMetadata && d.FollowedBy.Count > 0 && d.IsComplete)));
+            return rows;
+        }
+
+        public int Unfinished { get { return All.Count(d => d.Unfinished); } }
+        public int Running { get { return Active.Count(d => d.Unfinished); } }
+        public int Queued { get { return Waiting.Count(d => d.IsWaiting); } }
+        public int PausedCount { get { return Waiting.Count(d => d.IsPaused); } }
+        public int Seeding { get { return Active.Count(d => d.IsSeeding); } }
+    }
+
+    /// <summary>What dl tells aria2 when it starts it (from Settings).</summary>
+    public class DaemonOptions
+    {
+        public string Dir = "";
+        public int MaxDownloads = 3, Connections = 8;
+        public long LimitKB;                 // overall download limit, KB/s, 0 = none
+        public bool Replace;                 // an existing file: replace it (else the new one is renamed file.1.ext)
+        public bool Seed;                    // keep seeding torrents after they finish
+        public bool ResumeOnStart = true;    // unfinished downloads from last time start again by themselves
+        public string Extra = "";            // more aria2 options, as typed in Settings
+
+        public static DaemonOptions FromSettings()
+        {
+            return new DaemonOptions
+            {
+                Dir = DownloadDir,
+                MaxDownloads = Math.Max(1, Math.Min(20, Settings.GetInt("MaxDownloads", 3))),
+                Connections = Math.Max(1, Math.Min(16, Settings.GetInt("Connections", 8))),
+                LimitKB = Math.Max(0, Settings.GetInt("LimitKB", 0)),
+                Replace = Settings.Get("Existing", "rename") == "replace",
+                Seed = Settings.GetBool("Seed", false),
+                ResumeOnStart = Settings.GetBool("ResumeOnStart", true),
+                Extra = Settings.Get("Aria2Extra", "")
+            };
+        }
+
+        public static string DownloadDir
+        {
+            get
+            {
+                string d = Settings.Get("DownloadDir", "");
+                return d.Length > 0 ? Environment.ExpandEnvironmentVariables(d) : Native.DownloadsFolder;
+            }
+        }
+
+        /// <summary>The options that Settings can change while aria2 runs (they apply to downloads added from then on,
+        /// and the speed limit and number of downloads at once straight away).</summary>
+        public Dictionary<string, string> Global()
+        {
+            return new Dictionary<string, string>
+            {
+                { "dir", Dir },
+                { "max-concurrent-downloads", MaxDownloads.ToString() },
+                { "split", Connections.ToString() },
+                { "max-connection-per-server", Connections.ToString() },
+                { "max-overall-download-limit", LimitKB > 0 ? LimitKB + "K" : "0" },
+                { "auto-file-renaming", Replace ? "false" : "true" },
+                { "allow-overwrite", Replace ? "true" : "false" },
+                { "seed-time", Seed ? "-1" : "0" },
+            };
+        }
+    }
+
+    /// <summary>The aria2c.exe dl runs. It ends by itself if dl.exe ends (--stop-with-process).</summary>
+    public class Aria2Daemon
+    {
+        public Process Proc;
+        public Rpc Rpc;
+        public int Port;
+        public string Secret, Version = "";
+
+        public static string ExePath
+        {
+            get
+            {
+                string own = Settings.Get("Aria2Path", "");
+                if (own.Length > 0) { own = Environment.ExpandEnvironmentVariables(own.Trim('"')); if (File.Exists(own)) return own; }
+                return Path.Combine(AppPaths.ExeDir, "aria2c.exe");
+            }
+        }
+
+        public static string SessionFile { get { return Path.Combine(AppPaths.Data, "session.txt"); } }
+        public static string LogFile { get { return Path.Combine(AppPaths.Data, "aria2.log"); } }
+
+        public static string Q(string s)
+        {
+            if (s.EndsWith("\\")) s += ".";        // a trailing \ would escape the closing quote
+            return "\"" + s + "\"";
+        }
+
+        /// <summary>The command line for aria2c.exe.</summary>
+        public static string Arguments(DaemonOptions o, int port, string secret, int ownerPid, bool hasSession)
+        {
+            var a = new List<string>
+            {
+                "--enable-rpc=true", "--rpc-listen-all=false", "--rpc-listen-port=" + port, "--rpc-secret=" + secret, "--rpc-allow-origin-all=false",
+                "--rpc-max-request-size=64M",
+                "--stop-with-process=" + ownerPid,
+                Q("--dir=" + o.Dir),
+                "--continue=true",
+                "--max-concurrent-downloads=" + o.MaxDownloads,
+                "--split=" + o.Connections, "--max-connection-per-server=" + o.Connections, "--min-split-size=1M",
+                "--max-overall-download-limit=" + (o.LimitKB > 0 ? o.LimitKB + "K" : "0"),
+                "--auto-file-renaming=" + (o.Replace ? "false" : "true"), "--allow-overwrite=" + (o.Replace ? "true" : "false"),
+                "--seed-time=" + (o.Seed ? "-1" : "0"),
+                "--content-disposition-default-utf8=true",
+                "--max-download-result=1000",
+                Q("--save-session=" + SessionFile), "--save-session-interval=20",
+                Q("--log=" + LogFile), "--log-level=warn",
+                "--console-log-level=error", "--summary-interval=0", "--show-console-readout=false", "--enable-color=false",
+            };
+            if (hasSession) a.Add(Q("--input-file=" + SessionFile));
+            if (!o.ResumeOnStart) a.Add("--pause=true");
+            string s = string.Join(" ", a);
+            if (!string.IsNullOrWhiteSpace(o.Extra)) s += " " + o.Extra.Trim();
+            return s;
+        }
+
+        static int FreePort()
+        {
+            var l = new TcpListener(IPAddress.Loopback, 0);
+            l.Start();
+            int p = ((IPEndPoint)l.LocalEndpoint).Port;
+            l.Stop();
+            return p;
+        }
+
+        /// <summary>Starts aria2c.exe and waits until it answers. Throws with a plain reason if it can't.</summary>
+        public void Start(DaemonOptions o)
+        {
+            string exe = ExePath;
+            if (!File.Exists(exe)) throw new Exception("aria2c.exe was not found. It belongs next to dl.exe:\r\n" + exe);
+            try { var fi = new FileInfo(LogFile); if (fi.Exists && fi.Length > 4 * 1024 * 1024) fi.Delete(); } catch { }
+            try { Directory.CreateDirectory(o.Dir); } catch { }
+            bool hasSession = false;
+            try { hasSession = File.Exists(SessionFile) && new FileInfo(SessionFile).Length > 0; } catch { }
+            Port = FreePort();
+            Secret = Guid.NewGuid().ToString("N");
+            var psi = new ProcessStartInfo(exe, Arguments(o, Port, Secret, Process.GetCurrentProcess().Id, hasSession))
+            {
+                UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden,
+                RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = AppPaths.Data
+            };
+            var tail = new StringBuilder();
+            Proc = new Process { StartInfo = psi };
+            Proc.OutputDataReceived += (s, e) => { if (e.Data != null) lock (tail) { if (tail.Length < 4000) tail.AppendLine(e.Data); } };
+            Proc.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (tail) { if (tail.Length < 4000) tail.AppendLine(e.Data); } };
+            Proc.Start();
+            Proc.BeginOutputReadLine();
+            Proc.BeginErrorReadLine();
+            Rpc = new Rpc(Port, Secret);
+            var sw = Stopwatch.StartNew();
+            Exception last = null;
+            while (sw.Elapsed.TotalSeconds < 15)
+            {
+                if (Proc.HasExited)
+                {
+                    Thread.Sleep(200);
+                    string why; lock (tail) why = tail.ToString().Trim();
+                    throw new Exception("aria2c.exe stopped right after it started (exit code " + Proc.ExitCode + ")." + (why.Length > 0 ? "\r\n\r\n" + why : "") +
+                                        (o.Extra.Trim().Length > 0 ? "\r\n\r\nCheck the extra aria2 options in Settings: " + o.Extra : ""));
+                }
+                try { Rpc.TimeoutMs = 1000; Version = Rpc.Version(); Rpc.TimeoutMs = 5000; return; }
+                catch (Exception ex) { last = ex; Thread.Sleep(150); }
+            }
+            try { Proc.Kill(); } catch { }
+            throw new Exception("aria2c.exe didn't answer within 15 seconds." + (last != null ? "\r\n\r\n" + last.Message : ""));
+        }
+
+        /// <summary>Saves the queue (unfinished downloads come back next time) and stops aria2.</summary>
+        public void Stop()
+        {
+            if (Proc == null) return;
+            try
+            {
+                if (!Proc.HasExited)
+                {
+                    try { Rpc.TimeoutMs = 3000; Rpc.SaveSession(); } catch { }
+                    try { Rpc.Shutdown(); } catch { }
+                    if (!Proc.WaitForExit(4000)) { try { Rpc.ForceShutdown(); } catch { } }
+                    if (!Proc.WaitForExit(3000)) Proc.Kill();
+                }
+            }
+            catch { }
+            Proc = null;
+        }
+
+        public bool Running { get { try { return Proc != null && !Proc.HasExited; } catch { return false; } } }
+    }
+}

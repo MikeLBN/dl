@@ -1,0 +1,11 @@
+* text=auto
+*.cs text eol=crlf
+*.json text eol=crlf
+
+*.bat text eol=crlf
+*.md text eol=crlf
+*.ico binary
+*.cmd text eol=crlf
+*.manifest text eol=crlf
+VERSION text eol=crlf
+docs/** -text

@@ -1,0 +1,4 @@
+build/
+pkg/
+*.zip
+aria2/

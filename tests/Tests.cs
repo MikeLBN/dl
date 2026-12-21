@@ -1,0 +1,261 @@
+// Tests for dl.exe. Build: see build.bat.  Run: Tests.exe  (exit code 0 = all passed)
+// The logic tests run anywhere; the aria2 tests run real downloads from a small web server in this process, and the
+// window tests build every window and save pictures of them (build\shots). Those need Windows.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Text;
+using Dl;
+
+static partial class Tests
+{
+    static int passed, failed;
+    static string dataDir;
+
+    static void Check(bool cond, string name)
+    {
+        if (cond) { passed++; Console.WriteLine("PASS  " + name); }
+        else { failed++; Console.WriteLine("FAIL  " + name); }
+    }
+
+    static void Eq(object expected, object actual, string name)
+    {
+        bool ok = Equals(expected, actual);
+        if (ok) { passed++; Console.WriteLine("PASS  " + name); }
+        else { failed++; Console.WriteLine("FAIL  " + name + "   expected [" + expected + "]  got [" + actual + "]"); }
+    }
+
+    static ParsedArgs P(params string[] args) { return CommandLine.Parse(args); }
+
+    [STAThread]
+    static int Main()
+    {
+        // settings, logs and aria2's session go to a folder of the tests' own
+        dataDir = Path.Combine(Path.GetTempPath(), "dl-tests-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        Directory.CreateDirectory(dataDir);
+        Environment.SetEnvironmentVariable("DL_DATA", dataDir);
+
+        Run("links", LinkTests);
+        Run("command line", CommandLineTests);
+        Run("requests and inbox", RequestTests);
+        Run("aria2 model", ModelTests);
+        Run("aria2 arguments", ArgumentTests);
+        Run("rows", RowTests);
+        Run("widget", WidgetLogicTests);
+        if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+        {
+            Run("aria2 downloads", Aria2Tests);
+            Run("core", CoreTests);
+            Run("setup", SetupTestsOnWindows);
+            Run("windows", AllWindowTests);
+        }
+        else Console.WriteLine("(aria2, setup and window tests skipped - not Windows)");
+        try { Directory.Delete(dataDir, true); } catch { }
+        Console.WriteLine();
+        Console.WriteLine(failed == 0 ? "ALL PASSED (" + passed + ")" : failed + " FAILED, " + passed + " passed");
+        return failed == 0 ? 0 : 1;
+    }
+
+    static void Run(string name, Action a)
+    {
+        Console.WriteLine("---- " + name);
+        try { a(); } catch (Exception ex) { Check(false, name + " crashed: " + ex); }
+    }
+
+    // ------------------------------------------------------------------ links
+    static void LinkTests()
+    {
+        var f = Links.FindLinks("Get it here: https://example.com/a.iso. Or (see https://example.com/b_(1).zip), and ftp://srv/x.tar.gz!\nAgain https://example.com/a.iso");
+        Eq(3, f.Count, "find: three different links");
+        Eq("https://example.com/a.iso", f[0], "find: sentence full stop dropped");
+        Eq("https://example.com/b_(1).zip", f[1], "find: brackets inside the link kept, the closing one around it dropped");
+        Eq("ftp://srv/x.tar.gz", f[2], "find: ftp link, ! dropped");
+        var m = Links.FindLinks("magnet:?xt=urn:btih:ABCDEF0123456789ABCDEF0123456789ABCDEF01&dn=Debian+12&tr=udp%3A%2F%2Ftracker");
+        Check(m.Count == 1 && m[0].StartsWith("magnet:?xt="), "find: magnet link");
+        Eq(0, Links.FindLinks("no links here, just www.example.com").Count, "find: text without a scheme isn't a link");
+
+        var moz = Links.FromMozUrl("https://example.com/file.zip\nThe file\r\nhttps://example.com/two.zip\nTwo\0");
+        Check(moz.Count == 2 && moz[1] == "https://example.com/two.zip", "firefox link drag: links read, titles skipped");
+
+        Eq("ubuntu 24.04.iso", Links.NameOf("https://example.com/dl/ubuntu%2024.04.iso?token=1#x"), "name: decoded last part, query left out");
+        Eq("example.com", Links.NameOf("https://example.com/"), "name: the server when the path is empty");
+        Eq("folder", Links.NameOf("https://example.com/folder/"), "name: trailing slash");
+        Eq("Debian 12", Links.NameOf("magnet:?xt=urn:btih:ABCDEF0123456789&dn=Debian+12"), "name: magnet dn=");
+        Eq("Magnet link abcdef01\u2026", Links.NameOf("magnet:?xt=urn:btih:ABCDEF0123456789ABCD"), "name: magnet without dn= uses the hash");
+
+        Check(Links.Classify("HTTPS://EXAMPLE.COM/x") != null, "classify: scheme in capitals");
+        Check(Links.Classify("example.com/x") == null, "classify: no scheme -> not a link");
+        Check(Links.Classify("C:\\nothing\\here.torrent") == null, "classify: missing torrent file -> null");
+        string t = Path.Combine(dataDir, "a.torrent"); File.WriteAllText(t, "d4:infod4:name1:aee");
+        var ti = Links.Classify(t);
+        Check(ti != null && ti.Kind == LinkKind.Torrent, "classify: existing .torrent file");
+        string url = Path.Combine(dataDir, "site.url"); File.WriteAllText(url, "[InternetShortcut]\r\nURL=https://example.com/f.bin\r\n");
+        string txt = Path.Combine(dataDir, "list.txt"); File.WriteAllText(txt, "one https://a.example/1.bin two https://a.example/2.bin");
+        var files = Links.FromFiles(new[] { t, url, txt, Path.Combine(dataDir, "other.jpg") });
+        Eq(4, files.Count, "dropped files: torrent + shortcut + two links from text, picture skipped");
+
+        var li = new LinkItem(LinkKind.Uri, "https://example.com/a b.zip");
+        Check(li.Equals(LinkItem.Deserialize(li.Serialize())), "link item: saved and read back");
+        var list = new List<LinkItem>();
+        Eq(2, Links.AddNew(list, new[] { li, new LinkItem(LinkKind.Uri, "magnet:?xt=urn:btih:1"), li }), "add: each link once");
+        Eq("1 link and 1 magnet link", Links.Describe(list), "describe: kinds");
+        Eq("example.com", li.Where, "where: the server");
+    }
+
+    // ------------------------------------------------------------------ command line
+    static void CommandLineTests()
+    {
+        var t = CommandLine.Tokenize("\"C:\\Tools\\dl.exe\" -dir \"D:\\My Downloads\\\" \"https://example.com/a?x=1&y=2\" magnet:?xt=urn:btih:1");
+        Eq(5, t.Count, "tokenize: count");
+        Eq("https://example.com/a?x=1&y=2", t[3], "tokenize: & inside quotes");
+
+        var r = P("https://example.com/a.iso");
+        Check(r.Error == null && r.Request.Command == "add" && r.Request.Links.Count == 1, "parse: a link = add");
+        Eq("open", P().Request.Command, "parse: nothing = open");
+        Check(P().NoArgs, "parse: no arguments");
+        r = P("-dir", "//server/share/", "https://example.com/a.iso", "https://example.com/b.iso");
+        Eq("\\\\server\\share", r.Request.Dir, "parse: -dir normalized");
+        Eq(2, r.Request.Links.Count, "parse: two links");
+        Check(P("-dir", "?", "https://e.com/a").Request.Pick, "parse: -dir ? = pick");
+        Check(P("-pick", "https://e.com/a").Request.Pick, "parse: -pick");
+        Eq("x.iso", P("-out", "x.iso", "https://e.com/a").Request.Out, "parse: -out");
+        Check(P("-out", "x.iso", "https://e.com/a", "https://e.com/b").Error != null, "parse: -out with two links -> error");
+        Check(P("-out", "a\\b.iso", "https://e.com/a").Error != null, "parse: -out with a folder -> error");
+        Eq(16, P("-connections", "16", "https://e.com/a").Request.Connections, "parse: -connections 16");
+        Check(P("-connections", "17", "https://e.com/a").Error != null, "parse: -connections 17 -> error");
+        r = P("-opt", "max-download-limit=2M", "-opt", "--header=Cookie: a=b", "https://e.com/a");
+        Check(r.Request.Options.Count == 2 && r.Request.Options[1].Key == "header" && r.Request.Options[1].Value == "Cookie: a=b", "parse: -opt (twice, -- and = in the value)");
+        Check(P("-opt", "novalue", "https://e.com/a").Error != null, "parse: -opt without = -> error");
+        r = P("-paused", "-first", "https://e.com/a");
+        Check(r.Request.Paused && r.Request.First, "parse: -paused -first");
+        Check(P("-frobnicate").Error != null, "parse: unknown option -> error");
+        Check(P("not-a-link").Error != null, "parse: not a link -> error");
+        Eq("shelf", P("-shelf").Request.Command, "parse: -shelf");
+        r = P("-shelf", "https://e.com/a");
+        Check(r.Request.Command == "shelf" && r.Request.Links.Count == 1, "parse: -shelf with a link");
+        Eq("show", P("-show").Request.Command, "parse: -show");
+        Eq("quit", P("/quit").Request.Command, "parse: /quit");
+        Eq("pause-all", P("-pause-all").Request.Command, "parse: -pause-all");
+        Eq("setup", P("-setup").Command, "parse: -setup is dl's own");
+        Eq("help", P("-?").Command, "parse: -?");
+        Check(P("-show", "-wait").Wait, "parse: -wait");
+
+        string list = Path.Combine(dataDir, "dl-list-test.txt");
+        File.WriteAllText(list, "# my list\r\nhttps://e.com/1.bin\r\n\r\nsee https://e.com/2.bin here\r\nhttps://e.com/1.bin\r\n", Encoding.Unicode);
+        r = P("@" + list);
+        Check(r.Error == null && r.Request.Links.Count == 2, "parse: @list (UTF-16, comment, duplicate, link inside text)");
+        Check(r.TempFiles.Contains(list), "parse: dl-list file marked for deletion");
+        string empty = Path.Combine(dataDir, "empty.txt"); File.WriteAllText(empty, "nothing");
+        Check(P("@" + empty).Error != null, "parse: list without links -> error");
+    }
+
+    static void RequestTests()
+    {
+        var r = new Request { Command = "add", Dir = "D:\\X=Y", Paused = true, First = true, Out = "a.iso", Connections = 4 };
+        r.Links.Add(new LinkItem(LinkKind.Uri, "https://example.com/a?b=c"));
+        r.Links.Add(new LinkItem(LinkKind.Torrent, "D:\\Zażółć\\t.torrent"));
+        r.Options.Add(new KeyValuePair<string, string>("header", "X-A: b=c"));
+        var b = Request.Deserialize(r.Serialize());
+        Check(b.Command == "add" && b.Dir == "D:\\X=Y" && b.Paused && b.First && b.Out == "a.iso" && b.Connections == 4, "request: options round trip");
+        Check(b.Links.Count == 2 && b.Links[1].Kind == LinkKind.Torrent && b.Links[1].Value == "D:\\Zażółć\\t.torrent", "request: links round trip (Polish letters)");
+        Check(b.Options.Count == 1 && b.Options[0].Value == "X-A: b=c", "request: aria2 option round trip");
+
+        Inbox.Take();
+        string f1 = Inbox.Post(new Request { Command = "show" });
+        System.Threading.Thread.Sleep(5);
+        Inbox.Post(r);
+        Check(File.Exists(f1), "inbox: request file written");
+        var got = Inbox.Take();
+        Check(got.Count == 2 && got[0].Command == "show" && got[1].Command == "add", "inbox: read oldest first");
+        Eq(0, Inbox.Take().Count, "inbox: empty after reading");
+    }
+
+    // ------------------------------------------------------------------ the download model
+    static Dictionary<string, object> D(params object[] kv)
+    {
+        var d = new Dictionary<string, object>();
+        for (int i = 0; i < kv.Length; i += 2) d[(string)kv[i]] = kv[i + 1];
+        return d;
+    }
+
+    public static Download Http(string gid, string status, long total, long done, long speed, string path)
+    {
+        return Download.From(D("gid", gid, "status", status, "totalLength", total.ToString(), "completedLength", done.ToString(), "downloadSpeed", speed.ToString(),
+            "connections", "4", "dir", "D:/Downloads", "files", new object[] { D("path", path, "selected", "true", "uris", new object[] { D("uri", "https://example.com/" + Path.GetFileName(path), "status", "used") }) }));
+    }
+
+    static void ModelTests()
+    {
+        var d = Http("a1", "active", 1000, 250, 100, "D:/Downloads/file.iso");
+        Eq("file.iso", d.Name, "model: name from the file");
+        Eq(25.0, d.Pct, "model: percent");
+        Eq("D:\\Downloads\\file.iso", d.Target, "model: target path with backslashes");
+        Check(d.Unfinished && !d.IsSeeding, "model: running = unfinished");
+        Eq("https://example.com/file.iso", d.Link, "model: link");
+
+        var meta = Download.From(D("gid", "m1", "status", "complete", "followedBy", new object[] { "t1" }, "infoHash", "abc",
+            "files", new object[] { D("path", "[METADATA]Debian", "uris", new object[0]) }));
+        Check(meta.IsMetadata && meta.IsTorrent, "model: magnet metadata step");
+        var tor = Download.From(D("gid", "t1", "status", "active", "seeder", "true", "totalLength", "100", "completedLength", "100", "infoHash", "abc", "dir", "D:/T",
+            "bittorrent", D("info", D("name", "Debian 12")), "files", new object[] { D("path", "D:/T/Debian 12/a.iso", "selected", "true"), D("path", "D:/T/Debian 12/b.txt", "selected", "true") }));
+        Eq("Debian 12", tor.Name, "model: torrent name");
+        Check(tor.IsSeeding && !tor.Unfinished, "model: finished torrent sharing = seeding, not unfinished");
+        Eq("D:\\T\\Debian 12", tor.Target, "model: torrent with several files -> its folder");
+        var nofile = Download.From(D("gid", "n1", "status", "waiting", "files", new object[] { D("path", "", "uris", new object[] { D("uri", "https://e.com/get?id=1") }) }));
+        Eq("get", nofile.Name, "model: no file name yet -> name from the link");
+
+        var s = new Snapshot { Ok = true };
+        s.Active.Add(d); s.Active.Add(Download.From(D("gid", "m2", "status", "active", "followedBy", new object[] { "x" }, "files", new object[] { D("path", "[METADATA]x") })));
+        s.Waiting.Add(Http("w1", "waiting", 0, 0, 0, "")); s.Waiting.Add(Http("p1", "paused", 10, 5, 0, "D:/Downloads/p.bin"));
+        s.Stopped.Add(Http("old", "complete", 10, 10, 0, "D:/Downloads/old.bin")); s.Stopped.Add(meta); s.Stopped.Add(Http("new", "error", 0, 0, 0, ""));
+        var rows = s.Rows();
+        Eq("a1,w1,p1,new,old", string.Join(",", rows.Select(x => x.Gid)), "rows: running, queue in order, finished newest first; metadata steps hidden");
+        Check(s.Unfinished == 3 && s.Running == 1 && s.Queued == 1 && s.PausedCount == 1, "snapshot: counts");
+
+        Eq("The file wasn't found on the server", Download.ErrorText("3", "Resource not found"), "error: 404 in plain words");
+        Eq("Something odd", Download.ErrorText("99", "Something odd"), "error: unknown code -> aria2's message");
+    }
+
+    static void ArgumentTests()
+    {
+        var o = new DaemonOptions { Dir = "D:\\My Downloads\\", MaxDownloads = 2, Connections = 16, LimitKB = 512, Replace = true, Seed = false, ResumeOnStart = false, Extra = "--user-agent=X" };
+        string a = Aria2Daemon.Arguments(o, 6801, "s3cret", 1234, true);
+        Check(a.Contains("--rpc-listen-all=false") && a.Contains("--rpc-secret=s3cret") && a.Contains("--rpc-listen-port=6801"), "aria2: RPC on this PC only, with the secret");
+        Check(a.Contains("\"--dir=D:\\My Downloads\\.\""), "aria2: folder with a space quoted, trailing \\ safe");
+        Check(a.Contains("--stop-with-process=1234"), "aria2: ends with dl");
+        Check(a.Contains("--max-concurrent-downloads=2") && a.Contains("--split=16") && a.Contains("--max-connection-per-server=16"), "aria2: queue and connections");
+        Check(a.Contains("--max-overall-download-limit=512K"), "aria2: speed limit");
+        Check(a.Contains("--allow-overwrite=true") && a.Contains("--auto-file-renaming=false"), "aria2: replace existing files");
+        Check(a.Contains("--seed-time=0"), "aria2: no seeding");
+        Check(a.Contains("--input-file=") && a.Contains("--pause=true"), "aria2: saved queue read back, paused at start");
+        Check(a.EndsWith(" --user-agent=X"), "aria2: extra options last");
+        var g = o.Global();
+        Check(g["max-overall-download-limit"] == "512K" && g["dir"] == "D:\\My Downloads\\" && g["seed-time"] == "0", "aria2: options Settings change while it runs");
+        var opt = new Core.AddOptions { Dir = "E:\\X", Out = "n.iso", Connections = 3, Paused = true };
+        opt.Options.Add(new KeyValuePair<string, string>("referer", "https://e.com/"));
+        var ao = opt.Aria2(true);
+        Check(ao["dir"] == "E:\\X" && ao["out"] == "n.iso" && ao["split"] == "3" && ao["pause"] == "true" && ao["referer"] == "https://e.com/", "add: options for one download");
+        Check(!opt.Aria2(false).ContainsKey("out"), "add: no file name for several downloads");
+    }
+
+    static void RowTests()
+    {
+        string right, info;
+        DownloadList.Describe(Http("a", "active", 100 * 1048576L, 25 * 1048576L, 5 * 1048576L, "D:/x.iso"), out right, out info);
+        Eq("25%", right, "row: percent");
+        Check(info.StartsWith("25.0 MB of 100.0 MB") && info.Contains("5.0 MB/s") && info.Contains("left") && info.Contains("4 connections"), "row: sizes, speed, time left, connections  [" + info + "]");
+        var w = Http("w", "waiting", 0, 0, 0, ""); w.Position = 0;
+        DownloadList.Describe(w, out right, out info);
+        Check(right == "Waiting" && info == "Next in line", "row: next in line");
+        w.Position = 2; DownloadList.Describe(w, out right, out info);
+        Eq("3rd in line", info, "row: 3rd in line");
+        DownloadList.Describe(Http("e", "error", 0, 0, 0, ""), out right, out info);
+        Check(right == "Failed", "row: failed");
+        Eq("11th", DownloadList.Ordinal(11), "ordinal: 11th");
+        Eq("22nd", DownloadList.Ordinal(22), "ordinal: 22nd");
+        Check(DownloadList.Buttons(Http("a", "active", 1, 0, 0, ""))[0] == "pause" && DownloadList.Buttons(Http("p", "paused", 1, 0, 0, ""))[0] == "resume", "row: pause / resume button");
+        Check(DownloadList.Buttons(Http("c", "complete", 1, 1, 0, "D:/c"))[1] == "forget" && DownloadList.Buttons(Http("a", "waiting", 1, 0, 0, ""))[1] == "cancel", "row: x forgets finished, cancels unfinished");
+        Check(DownloadList.Buttons(Http("e", "error", 1, 0, 0, ""))[0] == "retry", "row: failed with a link can be retried");
+    }
+}

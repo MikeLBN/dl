@@ -1,0 +1,448 @@
+// Windows-only tests for dl.exe: real aria2 downloads from a small web server in this process (queue order, pause,
+// cancel deleting the partial file, a failed download, the saved queue), dl's own Core, install / uninstall, and
+// pictures of every window (build\shots) so their layout can be checked from the CI log.
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Windows.Forms;
+using Dl;
+using Microsoft.Win32;
+
+/// <summary>Tiny HTTP server for the tests: GET / HEAD with Range, 404, and slow files (paths starting /slow/).</summary>
+class TestServer : IDisposable
+{
+    readonly TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+    public readonly Dictionary<string, byte[]> Files = new Dictionary<string, byte[]>();
+    public int Port;
+    volatile bool stop;
+
+    public TestServer()
+    {
+        listener.Start();
+        Port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        new Thread(() =>
+        {
+            while (!stop)
+            {
+                TcpClient c;
+                try { c = listener.AcceptTcpClient(); } catch { break; }
+                new Thread(() => Serve(c)) { IsBackground = true }.Start();
+            }
+        }) { IsBackground = true }.Start();
+    }
+
+    public string Url(string path) { return "http://127.0.0.1:" + Port + path; }
+
+    void Serve(TcpClient c)
+    {
+        try
+        {
+            using (c)
+            using (var s = c.GetStream())
+            {
+                var head = new StringBuilder();
+                int b;
+                while ((b = s.ReadByte()) >= 0)
+                {
+                    head.Append((char)b);
+                    if (head.Length > 8192) return;
+                    if (head.ToString().EndsWith("\r\n\r\n")) break;
+                }
+                var lines = head.ToString().Split(new[] { "\r\n" }, StringSplitOptions.None);
+                var first = lines[0].Split(' ');
+                if (first.Length < 2) return;
+                string method = first[0], path = first[1];
+                byte[] data;
+                if (!Files.TryGetValue(path, out data))
+                {
+                    Write(s, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                    return;
+                }
+                long from = 0, to = data.Length - 1;
+                bool range = false;
+                foreach (var l in lines)
+                    if (l.StartsWith("Range: bytes=", StringComparison.OrdinalIgnoreCase))
+                    {
+                        var r = l.Substring(13).Split('-');
+                        long.TryParse(r[0], out from);
+                        if (r.Length > 1 && r[1].Length > 0) long.TryParse(r[1], out to);
+                        range = true;
+                    }
+                to = Math.Min(to, data.Length - 1);
+                long len = Math.Max(0, to - from + 1);
+                string h = (range ? "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes " + from + "-" + to + "/" + data.Length + "\r\n" : "HTTP/1.1 200 OK\r\n") +
+                           "Content-Length: " + len + "\r\nAccept-Ranges: bytes\r\nContent-Type: application/octet-stream\r\nConnection: close\r\n\r\n";
+                Write(s, h);
+                if (method == "HEAD") return;
+                bool slow = path.StartsWith("/slow/");
+                int chunk = slow ? 16 * 1024 : 64 * 1024;
+                for (long p = from; p <= to && !stop; p += chunk)
+                {
+                    int n = (int)Math.Min(chunk, to - p + 1);
+                    s.Write(data, (int)p, n);
+                    if (slow) Thread.Sleep(40);
+                }
+            }
+        }
+        catch { }
+    }
+
+    static void Write(Stream s, string text) { var b = Encoding.ASCII.GetBytes(text); s.Write(b, 0, b.Length); }
+
+    public void Dispose() { stop = true; try { listener.Stop(); } catch { } }
+}
+
+static partial class Tests
+{
+    static bool Until(Func<bool> cond, double seconds)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        while (sw.Elapsed.TotalSeconds < seconds) { try { if (cond()) return true; } catch { } Thread.Sleep(100); }
+        try { return cond(); } catch { return false; }
+    }
+
+    static byte[] RandomBytes(int n, int seed) { var b = new byte[n]; new Random(seed).NextBytes(b); return b; }
+
+    static bool SameFile(string path, byte[] data) { try { return File.Exists(path) && File.ReadAllBytes(path).SequenceEqual(data); } catch { return false; } }
+
+    // ------------------------------------------------------------------ aria2 itself
+    static void Aria2Tests()
+    {
+        Check(File.Exists(Path.Combine(AppPaths.ExeDir, "aria2c.exe")), "aria2: aria2c.exe is next to dl.exe");
+        string dir = Path.Combine(dataDir, "downloads");
+        Directory.CreateDirectory(dir);
+        using (var srv = new TestServer())
+        {
+            var slow = RandomBytes(3 * 1024 * 1024, 1); srv.Files["/slow/big.bin"] = slow;
+            var one = RandomBytes(200 * 1024, 2); srv.Files["/one.bin"] = one;
+            var two = RandomBytes(300 * 1024, 3); srv.Files["/two.bin"] = two;
+            var d = new Aria2Daemon();
+            d.Start(new DaemonOptions { Dir = dir, MaxDownloads = 1, Connections = 1 });
+            try
+            {
+                Check(d.Version.Length > 0, "aria2: started and answers (version " + d.Version + ")");
+                var rpc = d.Rpc;
+                var opt = new Dictionary<string, string> { { "dir", dir } };
+                string a = rpc.AddUri(new[] { srv.Url("/slow/big.bin") }, opt, -1);
+                string b = rpc.AddUri(new[] { srv.Url("/one.bin") }, opt, -1);
+                string c = rpc.AddUri(new[] { srv.Url("/two.bin") }, opt, -1);
+                Check(Until(() => rpc.Snapshot().Active.Any(x => x.Gid == a), 10), "queue: the first one runs");
+                var s = rpc.Snapshot();
+                Eq(b + "," + c, string.Join(",", s.Waiting.Select(x => x.Gid)), "queue: one at a time, the others wait in order");
+                rpc.ChangePosition(c, 0, "POS_SET");
+                Eq(c, rpc.Snapshot().Waiting[0].Gid, "queue: moved to the top");
+                rpc.Pause(b);
+                Check(Until(() => rpc.Status(b).IsPaused, 5), "queue: a waiting download paused");
+
+                // cancel the running one: stopped, partial file and .aria2 control file deleted
+                Check(Until(() => File.Exists(Path.Combine(dir, "big.bin.aria2")), 10), "cancel: aria2 writes a control file while it downloads");
+                rpc.Remove(a);
+                Download gone = null;
+                Check(Until(() => (gone = rpc.Status(a)).IsRemoved, 10), "cancel: download removed");
+                rpc.RemoveResult(a);
+                int n = Core.DeletePartial(gone);
+                Check(n >= 1 && !File.Exists(Path.Combine(dir, "big.bin")) && !File.Exists(Path.Combine(dir, "big.bin.aria2")), "cancel: the partly downloaded file is deleted");
+
+                Check(Until(() => rpc.Status(c).IsComplete, 30), "queue: the next one (moved to the top) downloads");
+                Check(SameFile(Path.Combine(dir, "two.bin"), two), "download: file content is exact");
+                Check(rpc.Status(b).IsPaused, "queue: the paused one stays paused");
+                rpc.Unpause(b);
+                Check(Until(() => rpc.Status(b).IsComplete, 30) && SameFile(Path.Combine(dir, "one.bin"), one), "queue: resumed and downloaded");
+                Eq(0, Core.DeletePartial(rpc.Status(b)), "cancel rules: a finished file is never deleted");
+                Check(File.Exists(Path.Combine(dir, "one.bin")), "cancel rules: the finished file is still there");
+
+                // the same name again: the new one gets another name, the old one stays
+                string again = rpc.AddUri(new[] { srv.Url("/one.bin") }, opt, -1);
+                Check(Until(() => rpc.Status(again).IsComplete, 30), "existing file: second download finished");
+                Check(File.Exists(Path.Combine(dir, "one.1.bin")) && SameFile(Path.Combine(dir, "one.bin"), one), "existing file: kept, the new one is one.1.bin");
+
+                // a link that isn't there
+                string missing = rpc.AddUri(new[] { srv.Url("/nothing.bin") }, opt, -1);
+                Download err = null;
+                Check(Until(() => (err = rpc.Status(missing)).IsError, 30), "404: download failed");
+                Check(err != null && (err.ErrorCode == "3" || err.ErrorCode == "4"), "404: aria2's code for not found (" + (err != null ? err.ErrorCode + " " + err.ErrorMessage : "") + ")");
+                string right, info; DownloadList.Describe(err, out right, out info);
+                Check(right == "Failed" && info.Contains("wasn't found"), "404: the row says the file wasn't found  [" + info + "]");
+
+                // the queue is saved: a paused download comes back after aria2 restarts
+                string kept = rpc.AddUri(new[] { srv.Url("/slow/big.bin") }, new Dictionary<string, string> { { "dir", dir }, { "pause", "true" } }, -1);
+                Check(Until(() => rpc.Status(kept).IsPaused, 5), "session: added paused");
+            }
+            finally { d.Stop(); }
+            Check(File.Exists(Aria2Daemon.SessionFile) && File.ReadAllText(Aria2Daemon.SessionFile).Contains("/slow/big.bin"), "session: the unfinished download is saved");
+            var d2 = new Aria2Daemon();
+            d2.Start(new DaemonOptions { Dir = dir, MaxDownloads = 1, Connections = 1, ResumeOnStart = false });
+            try
+            {
+                var s2 = d2.Rpc.Snapshot();
+                Check(s2.Waiting.Any(x => x.Link.EndsWith("/slow/big.bin") && x.IsPaused), "session: back after a restart, still paused");
+            }
+            finally { d2.Stop(); }
+            try { File.Delete(Aria2Daemon.SessionFile); } catch { }
+            Check(!d.Running && !d2.Running, "aria2: stopped when asked");
+        }
+    }
+
+    // ------------------------------------------------------------------ dl's Core (what the windows use)
+    static void CoreTests()
+    {
+        string dir = Path.Combine(dataDir, "core");
+        Settings.Set("DownloadDir", dir);
+        Settings.Set("MaxDownloads", "2");
+        try { File.Delete(Aria2Daemon.SessionFile); } catch { }
+        using (var srv = new TestServer())
+        {
+            var one = RandomBytes(500 * 1024, 4); srv.Files["/files/report%20final.pdf"] = one;
+            var slow = RandomBytes(2 * 1024 * 1024, 5); srv.Files["/slow/c.bin"] = slow;
+            Core.Start();
+            try
+            {
+                Check(Until(() => Core.Ready, 20), "core: aria2 started");
+                Core.Add(new[] { new LinkItem(LinkKind.Uri, srv.Url("/files/report%20final.pdf")) }, new Core.AddOptions());
+                Check(Until(() => Core.Last.Stopped.Any(x => x.IsComplete), 30), "core: downloaded");
+                Check(SameFile(Path.Combine(dir, "report final.pdf"), one), "core: into the downloads folder from Settings, name decoded");
+                int from = 0;
+                var ev = Core.EventsFrom(ref from);
+                Check(ev.Any(e => e.Kind == LogKind.Ok && e.Text.StartsWith("Downloaded report final.pdf")), "core: log says it was downloaded");
+
+                Core.Add(new[] { new LinkItem(LinkKind.Uri, srv.Url("/slow/c.bin")) }, new Core.AddOptions { Paused = true, Out = "renamed.bin" });
+                Check(Until(() => Core.Last.Waiting.Any(x => x.IsPaused), 10), "core: added paused");
+                var p = Core.Last.Waiting.First(x => x.IsPaused);
+                Core.Resume(p);
+                Check(Until(() => Core.Last.Active.Any(x => x.Gid == p.Gid && x.Name == "renamed.bin"), 10), "core: resumed, under the name it was given");
+                long done, total; int unknown;
+                Core.Progress(Core.Last, out done, out total, out unknown);
+                Check(total > 0, "core: overall progress counts this batch (" + Util.Size(done) + " of " + Util.Size(total) + ")");
+                Core.Cancel(Core.Last.Active.First(x => x.Gid == p.Gid));
+                Check(Until(() => !Core.Last.All.Any(x => x.Gid == p.Gid), 15), "core: cancelled and gone from the list");
+                Check(Until(() => !File.Exists(Path.Combine(dir, "renamed.bin")), 5), "core: cancelled file deleted");
+                Core.ClearFinished();
+                Check(Until(() => Core.Last.Stopped.Count == 0, 10), "core: Clear finished empties the finished part of the list");
+            }
+            finally { Core.Stop(); }
+        }
+        Settings.Set("DownloadDir", "");
+        Settings.Set("MaxDownloads", "3");
+    }
+
+    // ------------------------------------------------------------------ install / uninstall
+    static void SetupTestsOnWindows()
+    {
+        string root = Path.Combine(dataDir, "setup");
+        Directory.CreateDirectory(root);
+        string pathBefore = Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User) ?? "";
+        const string MagnetCmd = @"Software\Classes\magnet\shell\open\command";
+        string otherBefore = Installer.RegValue(MagnetCmd, "");
+        // another torrent app had magnet links: it must come back after dl is removed
+        using (var k = Registry.CurrentUser.CreateSubKey(MagnetCmd)) k.SetValue("", "\"C:\\Other\\other.exe\" \"%1\"");
+        string dest = Path.Combine(root, "Programs", "dl");
+        var log = new List<string>();
+        Installer.Install(AppPaths.ExeDir, dest, new Components(), log);
+        Check(File.Exists(Path.Combine(dest, "dl.exe")) && File.Exists(Path.Combine(dest, "aria2c.exe")), "install: dl.exe and aria2c.exe copied");
+        Check(Installer.InstallDir != null && Installer.SameDir(Installer.InstallDir, dest), "install: found as installed");
+        Check(File.Exists(Installer.StartMenuLink), "install: Start menu entry");
+        Check(UserPath.Contains(dest), "install: on PATH");
+        Check(Installer.HasAppsEntry, "install: Installed apps entry");
+        string mc = Installer.RegValue(MagnetCmd, "");
+        Check(mc != null && mc.Contains(Path.Combine(dest, "dl.exe")), "install: magnet links open in dl");
+        Check(Installer.RegValue(@"Software\Classes\.torrent\OpenWithProgids", "dl.torrent") != null || Registry.CurrentUser.OpenSubKey(@"Software\Classes\.torrent\OpenWithProgids").GetValueNames().Contains("dl.torrent"), "install: dl in Open with for .torrent");
+        Check(Installer.RegValue(@"Software\RegisteredApplications", "dl") != null, "install: listed for Default apps");
+        var cur = Components.Current();
+        Check(cur.StartMenu && cur.OnPath && cur.InstalledApps && cur.Magnet && cur.Files, "install: Setup sees every part as installed");
+
+        log.Clear();
+        Installer.Apply(dest, new Components { StartMenu = false, OnPath = false, InstalledApps = true, Magnet = false, Files = false }, log);
+        Check(!File.Exists(Installer.StartMenuLink) && !UserPath.Contains(dest), "apply: Start menu and PATH removed");
+        Eq("\"C:\\Other\\other.exe\" \"%1\"", Installer.RegValue(MagnetCmd, ""), "apply: magnet links back to the other app");
+        Check(!Associations.FilesRegistered, "apply: Open with entries removed");
+        Installer.Apply(dest, new Components(), log);
+
+        File.WriteAllText(Path.Combine(dest, "mine.txt"), "not dl's");
+        Installer.Uninstall(false, true, log);
+        Check(Until(() => !File.Exists(Path.Combine(dest, "dl.exe")), 20), "uninstall: dl.exe deleted after the process");
+        Check(!File.Exists(Path.Combine(dest, "aria2c.exe")) && File.Exists(Path.Combine(dest, "mine.txt")), "uninstall: aria2c.exe deleted, other files kept");
+        Check(Installer.InstallDir == null && !Installer.HasAppsEntry && !File.Exists(Installer.StartMenuLink), "uninstall: nothing left registered");
+        Eq("\"C:\\Other\\other.exe\" \"%1\"", Installer.RegValue(MagnetCmd, ""), "uninstall: the other app's magnet handler is back");
+        Eq(pathBefore.TrimEnd(';'), (Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User) ?? "").TrimEnd(';'), "uninstall: PATH as it was");
+
+        if (otherBefore == null) Registry.CurrentUser.DeleteSubKeyTree(@"Software\Classes\magnet", false);
+        else using (var k = Registry.CurrentUser.CreateSubKey(MagnetCmd)) k.SetValue("", otherBefore);
+    }
+
+    // ------------------------------------------------------------------ windows: build them, lay them out, take pictures
+    static void Shot(Form f, string name)
+    {
+        try
+        {
+            f.StartPosition = FormStartPosition.Manual;
+            f.Location = new Point(0, 0);
+            f.ShowInTaskbar = false;
+            f.Show();
+            for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+            var work = Screen.FromControl(f).WorkingArea;
+            Check(work.Contains(f.Bounds), "window: " + name + " fits the screen above the taskbar (" + f.Bounds + " in " + work + ")");
+            var cf = f as CardsForm;
+            if (cf != null) Check(cf.LastCardVisibleAtEnd(), "window: " + name + " scrolls far enough to show its last card");
+            var col = f.Controls.OfType<FlowLayoutPanel>().FirstOrDefault(p => p.AutoScroll);
+            if (col != null) { col.AutoScrollPosition = Point.Empty; for (int i = 0; i < 5; i++) Application.DoEvents(); }
+            string dir = Path.Combine(AppPaths.ExeDir, "shots");
+            Directory.CreateDirectory(dir);
+            int total = col != null ? col.DisplayRectangle.Height : 0, view = col != null ? col.ClientSize.Height : 0;
+            for (int part = 0, y = 0; part < 6; part++, y += Math.Max(100, view - 60))
+            {
+                if (col != null) { col.AutoScrollPosition = new Point(0, y); for (int i = 0; i < 5; i++) Application.DoEvents(); }
+                using (var bmp = new Bitmap(f.Width, f.Height))
+                {
+                    f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                    bmp.Save(Path.Combine(dir, name + (part == 0 ? "" : "-" + (part + 1)) + ".png"), ImageFormat.Png);
+                }
+                if (col == null || y + view >= total) break;
+            }
+            Check(true, "window: " + name + " opens and lays out");
+        }
+        catch (Exception ex) { Check(false, "window: " + name + " - " + ex); }
+        finally { try { f.Hide(); f.Dispose(); } catch { } }
+    }
+
+    static Snapshot SampleSnapshot(double speedWave)
+    {
+        var s = new Snapshot { Ok = true, Speed = (long)(18 * 1048576 * speedWave) };
+        s.Active.Add(Http("a1", "active", 4700L * 1048576, 1830L * 1048576, (long)(12.4 * 1048576 * speedWave), "C:/Users/Mike/Downloads/ubuntu-24.04.1-desktop-amd64.iso"));
+        s.Active.Add(Http("a2", "active", 860L * 1048576, 610L * 1048576, (long)(5.6 * 1048576 * speedWave), "C:/Users/Mike/Downloads/Blender 4.3 Windows x64.zip"));
+        var w1 = Http("w1", "waiting", 1200L * 1048576, 0, 0, "C:/Users/Mike/Downloads/Fedora-Workstation-41.iso"); w1.Position = 0; s.Waiting.Add(w1);
+        var w2 = Http("w2", "waiting", 0, 0, 0, ""); w2.Uris.Clear(); w2.Uris.Add("https://example.com/files/manual.pdf"); w2.Position = 1; s.Waiting.Add(w2);
+        var p = Http("p1", "paused", 300L * 1048576, 120L * 1048576, 0, "C:/Users/Mike/Downloads/podcast-archive.zip"); p.Position = 2; s.Waiting.Add(p);
+        s.Stopped.Add(Http("c1", "complete", 34L * 1048576, 34L * 1048576, 0, "C:/Users/Mike/Downloads/vlc-3.0.21-win64.exe"));
+        var e = Http("e1", "error", 0, 0, 0, "C:/Users/Mike/Downloads/old-driver.exe"); e.ErrorCode = "3"; e.ErrorMessage = "Resource not found"; s.Stopped.Add(e);
+        return s;
+    }
+
+    static void WindowTests(string suffix)
+    {
+        // the downloads window with a sample queue (no aria2): running, waiting, paused, done and failed rows
+        var main = new MainForm();
+        var s0 = SampleSnapshot(1);
+        Core.Track(s0);
+        for (int i = 0; i < 80; i++) main.ShowForTest(SampleSnapshot(0.6 + 0.4 * Math.Sin(i / 7.0) + 0.1 * Math.Sin(i * 1.7)));
+        main.LogForTest(LogKind.Info, "Added: ubuntu-24.04.1-desktop-amd64.iso  (releases.ubuntu.com)");
+        main.LogForTest(LogKind.Ok, "Downloaded vlc-3.0.21-win64.exe (34.0 MB) to C:\\Users\\Mike\\Downloads");
+        main.LogForTest(LogKind.Err, "old-driver.exe: The file wasn't found on the server  (aria2: Resource not found)");
+        Shot(main, "downloads-" + suffix);
+        var empty = new MainForm();
+        empty.ShowForTest(new Snapshot { Ok = true });
+        Shot(empty, "downloads-empty-" + suffix);
+
+        Shot(new ShelfForm(), "shelf-empty-" + suffix);
+        var shelf = new ShelfForm();
+        shelf.AddItems(new[]
+        {
+            new LinkItem(LinkKind.Uri, "https://releases.ubuntu.com/24.04/ubuntu-24.04.1-desktop-amd64.iso"),
+            new LinkItem(LinkKind.Uri, "https://download.blender.org/release/Blender4.3/blender-4.3.2-windows-x64.zip"),
+            new LinkItem(LinkKind.Uri, "magnet:?xt=urn:btih:ABCDEF0123456789ABCDEF0123456789ABCDEF01&dn=Debian+12.8+DVD"),
+            new LinkItem(LinkKind.Uri, "ftp://ftp.example.com/pub/archive/photos-2026.tar.gz"),
+        });
+        Shot(shelf, "shelf-" + suffix);
+        try { File.Delete(Path.Combine(AppPaths.Data, "shelf.txt")); } catch { }
+
+        Shot(new SettingsForm(), "settings-" + suffix);
+        Shot(new SetupForm(), "setup-" + suffix);
+        Shot(new HelpForm(null), "help-" + suffix);
+        Shot(new HelpForm("This isn't a link (http, https, ftp, sftp, magnet) or a .torrent / .metalink file: example"), "help-error-" + suffix);
+        Shot(new CloseDialog(3), "close-" + suffix);
+        Shot(new UninstallDialog(), "uninstall-" + suffix);
+    }
+
+    static void WidgetWindowTests(string suffix)
+    {
+        try
+        {
+            int px = ProgressWidget.Px;
+            var states = new[]
+            {
+                new WidgetState { Pct = 37, FilePct = 64, Speed = 18.2 * 1048576 },
+                new WidgetState { Pct = 82, FilePct = 15, Speed = 812 * 1024 },
+                new WidgetState { Pct = 55, FilePct = 90, Paused = true },
+                new WidgetState { Pct = 20, FilePct = -1, Measuring = true },
+            };
+            string dir = Path.Combine(AppPaths.ExeDir, "shots");
+            Directory.CreateDirectory(dir);
+            int big = px * 2, gap = 16;
+            using (var strip = new Bitmap(states.Length * (big + gap) + gap, big + 2 * gap))
+            using (var g = Graphics.FromImage(strip))
+            {
+                g.Clear(Theme.Back);
+                using (var b = new SolidBrush(Theme.Dark ? Color.FromArgb(0x10, 0x30, 0x50) : Color.FromArgb(0xC8, 0xDC, 0xF0)))
+                    g.FillRectangle(b, 0, strip.Height / 2, strip.Width, strip.Height / 2);
+                for (int i = 0; i < states.Length; i++)
+                    using (var w = ProgressWidget.Render(states[i], big))
+                    {
+                        if (i == 0)
+                        {
+                            Check(w.GetPixel(1, 1).A == 0, "widget: corners are see-through (" + suffix + ")");
+                            Check(w.GetPixel(big / 2, big / 2).A > 200, "widget: middle is solid (" + suffix + ")");
+                        }
+                        g.DrawImage(w, gap + i * (big + gap), gap);
+                    }
+                strip.Save(Path.Combine(dir, "widget-" + suffix + ".png"), ImageFormat.Png);
+            }
+            using (var host = new Form { Text = "dl widget test host", StartPosition = FormStartPosition.Manual, Location = new Point(100, 100), Size = new Size(300, 200), ShowInTaskbar = false })
+            using (var w = new ProgressWidget())
+            {
+                host.Show(); host.Activate();
+                for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+                w.SetState(states[0], "dl \u00B7 2 downloading \u00B7 37%\nClick to open the downloads, drag to move");
+                w.KeepOnScreen();
+                w.Show();
+                for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+                Check(w.Visible && w.Width == px && w.Height == px, "widget: window opens at " + px + " px (" + suffix + ")");
+                Check(Form.ActiveForm != w, "widget: showing it doesn't take the focus (" + suffix + ")");
+                Check(Screen.FromControl(w).WorkingArea.Contains(w.Bounds), "widget: on the screen above the taskbar (" + suffix + ")");
+                w.Hide(); host.Close();
+            }
+        }
+        catch (Exception ex) { Check(false, "widget: " + suffix + " - " + ex); }
+    }
+
+    static void AllWindowTests()
+    {
+        Application.EnableVisualStyles();
+        Theme.Init();
+        WindowTests("light");
+        WidgetWindowTests("light");
+        Settings.Set("Theme", "dark");
+        Theme.Init();
+        WindowTests("dark");
+        WidgetWindowTests("dark");
+        Settings.Set("Theme", "system");
+    }
+
+    // ------------------------------------------------------------------ widget logic (any system)
+    static void WidgetLogicTests()
+    {
+        Check(ProgressWidget.Shows(true, false, true), "widget: shows while downloading and no dl window is in focus");
+        Check(!ProgressWidget.Shows(true, true, true), "widget: hidden while a dl window is in focus");
+        Check(!ProgressWidget.Shows(false, false, true), "widget: hidden when switched off in Settings");
+        Check(!ProgressWidget.Shows(true, false, false), "widget: hidden when nothing is left to download");
+        var size = new Size(84, 84);
+        var mainArea = new Rectangle(0, 0, 1920, 1040);
+        Eq(new Point(1920 - 24 - 84, 1040 - 24 - 84), ProgressWidget.Place(null, size, new List<Rectangle> { mainArea }, mainArea, 24), "widget: first time in the bottom-right corner");
+        Eq(new Point(1920 - 84, 1040 - 84), ProgressWidget.Place(new Point(5000, 3000), size, new List<Rectangle> { mainArea }, mainArea, 24), "widget: spot on an unplugged screen comes back");
+        Eq("Paused", ProgressWidget.CenterText(new WidgetState { Paused = true, Speed = 1000 }), "widget: middle says Paused");
+        Eq("40%", ProgressWidget.CenterText(new WidgetState { Pct = 40.7 }), "widget: middle shows the percent while there's no speed");
+        string t = ProgressWidget.TooltipText(2, 3, 1, 37.4, "1.2 GB of 3.4 GB", "2 min 10 s left", "ubuntu.iso", "54% of 4.7 GB", 18 * 1048576);
+        var lines = t.Split('\n');
+        Eq("dl \u00B7 2 downloading, 3 waiting, 1 paused \u00B7 37%", lines[0], "tooltip: counts and percent");
+        Eq("1.2 GB of 3.4 GB \u00B7 2 min 10 s left", lines[1], "tooltip: sizes and time left");
+        Eq("Now: ubuntu.iso \u00B7 54% of 4.7 GB", lines[2], "tooltip: the fastest download");
+        Check(lines[3].StartsWith("Speed: "), "tooltip: speed");
+        Eq("Click to open the downloads, drag to move", lines[lines.Length - 1], "tooltip: what a click does");
+        Check(ProgressWidget.TooltipText(0, 0, 2, 50, "", "", "", "", 0).Contains("\nPaused"), "tooltip: all paused");
+    }
+}
