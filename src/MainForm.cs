@@ -55,7 +55,7 @@ namespace Dl
             Text = "dl - Downloads";
             Icon = Theme.MakeIcon();
             ClientSize = new Size(700, 720);
-            MinimumSize = new Size(560, 560);
+            MinimumSize = new Size(560, 520);
             StartPosition = FormStartPosition.CenterScreen;
             KeyPreview = true;
 
@@ -180,6 +180,10 @@ namespace Dl
             base.OnLoad(e);
             TopMost = onTopBox.Checked;
             list.FitRowHeight(DeviceScale);
+            // never taller or wider than the screen above the taskbar (small screens, 150 % scaling)
+            var work = Screen.FromControl(this).WorkingArea;
+            int w = Math.Min(Width, work.Width), h = Math.Min(Height, work.Height);
+            Bounds = new Rectangle(Math.Max(work.Left, Math.Min(Left, work.Right - w)), Math.Max(work.Top, Math.Min(Top, work.Bottom - h)), w, h);
             Tick();
             timer.Start();
         }
@@ -363,7 +367,7 @@ namespace Dl
             speedLbl.Text = busy ? Util.Size(s.Speed) + "/s" : s.UpSpeed > 0 ? "\u2191 " + Util.Size(s.UpSpeed) + "/s" : "";
 
             pauseBtn.Enabled = busy || paused > 0;
-            pauseBtn.Text = busy ? "Pause all" : "Resume all";
+            pauseBtn.Text = !busy && paused > 0 ? "Resume all" : "Pause all";
 
             Text = busy ? string.Format("{0:N0}% - dl{1}", Math.Floor(pct), queued > 0 ? " (" + queued + " waiting)" : "") : paused > 0 ? "Paused - dl" : "dl - Downloads";
             if (busy) { taskbar.State(Handle, total > 0 ? TaskbarState.Normal : TaskbarState.Indeterminate); taskbar.Value(Handle, pct); }

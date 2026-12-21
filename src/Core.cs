@@ -150,7 +150,9 @@ namespace Dl
             foreach (var d in now.Values)
             {
                 Download old;
-                if (!before.TryGetValue(d.Gid, out old) || old.Status == d.Status && old.IsSeeding == d.IsSeeding) continue;
+                // a new one that is already finished or failed (a quick download between two readings) is reported too
+                if (before.TryGetValue(d.Gid, out old) && old.Status == d.Status && old.IsSeeding == d.IsSeeding) continue;
+                if (old == null) old = new Download();
                 if (d.IsComplete && !d.IsMetadata)
                     Event(LogKind.Ok, "Downloaded " + d.Name + (d.Total > 0 ? " (" + Util.Size(d.Total) + ")" : "") + " to " + d.Dir.Replace('/', '\\'));
                 else if (d.IsComplete && d.IsMetadata)

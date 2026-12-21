@@ -419,7 +419,8 @@ namespace Dl
                 "--rpc-max-request-size=64M",
                 "--stop-with-process=" + ownerPid,
                 Q("--dir=" + o.Dir),
-                "--continue=true",
+                // no --continue: it would treat an existing file of the same name as a partial download of this one.
+                // Unfinished downloads still resume from their .aria2 control file.
                 "--max-concurrent-downloads=" + o.MaxDownloads,
                 "--split=" + o.Connections, "--max-connection-per-server=" + o.Connections, "--min-split-size=1M",
                 "--max-overall-download-limit=" + (o.LimitKB > 0 ? o.LimitKB + "K" : "0"),
