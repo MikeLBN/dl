@@ -323,6 +323,24 @@ static partial class Tests
         Eq("3rd in line", info, "row: 3rd in line");
         DownloadList.Describe(Http("e", "error", 0, 0, 0, ""), out right, out info);
         Check(right == "Failed", "row: failed");
+
+        // finished stats, like rc's "average ..." line
+        Eq("43 s", Util.Took(43.2), "took: seconds");
+        Eq("2 min 05 s", Util.Took(125), "took: minutes");
+        Eq("1 h 03 min", Util.Took(3790), "took: hours");
+        Eq("under a second", Util.Took(0.3), "took: quick");
+        long gb = (long)(2.11 * 1073741824);
+        Eq("Downloaded 2.11 GB in 43 s at 50.2 MB/s average", Util.Stats(gb, gb, 43), "stats: like rc");
+        Eq("Downloaded 500 KB in under a second", Util.Stats(512000, 512000, 0.2), "stats: too quick for an average");
+        Eq("Downloaded the last 1.00 GB of 2.11 GB in 20 s at 51.2 MB/s average", Util.Stats(1073741824L, gb, 20), "stats: carried on from an earlier part");
+        var done = Http("st1", "complete", gb, gb, 0, "D:/Downloads/mint.iso");
+        DownloadList.Describe(done, out right, out info);
+        Check(right == "Done" && info.StartsWith("2.11 GB") && info.Contains("in D:\\Downloads"), "row: finished without stats shows the size  [" + info + "]");
+        Core.SetStatsForTest("st1", gb, gb, 43);
+        DownloadList.Describe(done, out right, out info);
+        Check(info.StartsWith("Downloaded 2.11 GB in 43 s at 50.2 MB/s average") && info.EndsWith("in D:\\Downloads"), "row: finished row shows its stats  [" + info + "]");
+        Eq("Downloaded mint.iso to D:\\Downloads - 2.11 GB in 43 s at 50.2 MB/s average", Core.FinishedLine(done, " to D:\\Downloads"), "log: finished line has the stats");
+        Eq("Downloaded x.iso (100.0 MB) to D:\\", Core.FinishedLine(Http("nost", "complete", 100 * 1048576L, 100 * 1048576L, 0, "D:/x.iso"), " to D:\\"), "log: finished line without stats");
         Eq("11th", DownloadList.Ordinal(11), "ordinal: 11th");
         Eq("22nd", DownloadList.Ordinal(22), "ordinal: 22nd");
         Check(DownloadList.Buttons(Http("a", "active", 1, 0, 0, ""))[0] == "pause" && DownloadList.Buttons(Http("p", "paused", 1, 0, 0, ""))[0] == "resume", "row: pause / resume button");

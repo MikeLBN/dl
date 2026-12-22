@@ -103,6 +103,8 @@ namespace Dl
                 parts.Add(Util.Size(d.Total));
                 parts.Add(d.UpSpeed > 0 ? "sharing at " + Util.Size(d.UpSpeed) + "/s" : "sharing with others");
                 if (d.Uploaded > 0) parts.Add(Util.Size(d.Uploaded) + " shared");
+                string stats = Core.StatsLine(d);
+                if (stats.Length > 0) parts.Add(stats);
             }
             else if (d.IsActive)
             {
@@ -134,7 +136,9 @@ namespace Dl
             else if (d.IsComplete)
             {
                 right = "Done";
-                if (d.Total > 0) parts.Add(Util.Size(d.Total));
+                string stats = Core.StatsLine(d);
+                if (stats.Length > 0) parts.Add(stats);
+                else if (d.Total > 0) parts.Add(Util.Size(d.Total));
                 parts.Add("in " + d.Dir.Replace('/', '\\'));
             }
             else if (d.IsError) { right = "Failed"; parts.Add(Download.ErrorText(d.ErrorCode, d.ErrorMessage)); }

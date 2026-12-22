@@ -37,6 +37,84 @@ namespace Dl
         static double idleSince = -1;
         public static int BatchNumber { get; private set; }
 
+        // how long each download took and how much came in, for the "Downloaded 2.11 GB in 43 s at 49.0 MB/s average" lines.
+        // aria2 doesn't keep times, so dl counts the time a download spends downloading (paused time doesn't count).
+        public class Timing
+        {
+            public double Active, AddedAt = -1, Seconds;
+            public long StartDone = -1, Fetched, Total;
+            public bool Finished;
+        }
+        static readonly ConcurrentDictionary<string, Timing> timing = new ConcurrentDictionary<string, Timing>();
+        static double lastMeasure = -1, batchActive;
+
+        /// <summary>The stats of a finished download, or false while it isn't finished or dl didn't see it download.</summary>
+        public static bool StatsFor(string gid, out long fetched, out long total, out double secs)
+        {
+            Timing t; fetched = total = 0; secs = 0;
+            if (gid == null || !timing.TryGetValue(gid, out t) || !t.Finished) return false;
+            fetched = t.Fetched; total = t.Total; secs = t.Seconds;
+            return true;
+        }
+
+        /// <summary>The row's and the log's finished line for a download, or "" when there are no stats for it.</summary>
+        public static string StatsLine(Download d)
+        {
+            long fetched, total; double secs;
+            return d != null && StatsFor(d.Gid, out fetched, out total, out secs) ? Util.Stats(fetched, total, secs) : "";
+        }
+
+        /// <summary>For tests: put stats on a download as if dl had watched it.</summary>
+        public static void SetStatsForTest(string gid, long fetched, long total, double secs)
+        {
+            timing[gid] = new Timing { Finished = true, Fetched = fetched, Total = total, Seconds = secs, StartDone = total - fetched };
+        }
+
+        /// <summary>Counts downloading time for every download in a reading, and notes the stats of the ones that just finished.</summary>
+        static void Measure(Snapshot s)
+        {
+            double t = clock.Elapsed.TotalSeconds;
+            double dt = lastMeasure < 0 ? 0 : Math.Min(t - lastMeasure, 5);
+            lastMeasure = t;
+            lock (batch) if (s.Running > 0) batchActive += dt;
+            foreach (var d in s.All)
+            {
+                if (d.IsMetadata) continue;
+                var tm = timing.GetOrAdd(d.Gid, g => new Timing());
+                if (tm.Finished) continue;
+                if (tm.StartDone == -2 && tm.AddedAt >= 0) tm.StartDone = 0;
+                if (tm.StartDone == -1) tm.StartDone = d.IsComplete || d.IsSeeding ? (tm.AddedAt >= 0 ? 0 : -2) : d.Done;
+                if (d.IsActive && !d.IsSeeding) tm.Active += dt;
+                if ((d.IsComplete || d.IsSeeding) && tm.StartDone != -2)
+                {
+                    tm.Finished = true;
+                    tm.Total = d.Total > 0 ? d.Total : d.Done;
+                    tm.Fetched = Math.Max(0, tm.Total - Math.Max(0, tm.StartDone));
+                    // finished between two readings without being seen downloading: the time since it was added
+                    tm.Seconds = tm.Active > 0 ? tm.Active : tm.AddedAt >= 0 ? t - tm.AddedAt : 0;
+                }
+            }
+        }
+
+        /// <summary>The batch's stats once it has finished: files downloaded, bytes that came in, and downloading time.</summary>
+        public static bool BatchStats(Snapshot s, out int files, out long fetched, out double secs)
+        {
+            files = 0; fetched = 0;
+            lock (batch)
+            {
+                secs = batchActive;
+                foreach (var d in s.All)
+                {
+                    if (!batch.Contains(d.Gid) || d.IsMetadata) continue;
+                    Timing tm;
+                    if (!timing.TryGetValue(d.Gid, out tm) || !tm.Finished) continue;
+                    files++; fetched += tm.Fetched;
+                    if (secs <= 0) secs = tm.Seconds;
+                }
+            }
+            return files > 0;
+        }
+
         // ------------------------------------------------------------------ start and stop
         /// <summary>Starts aria2 (in the background, so the window can show at once) and the reading loop.</summary>
         public static void Start()
@@ -165,6 +243,7 @@ namespace Dl
                     continue;
                 }
                 var now = s.All.ToDictionary(d => d.Gid);
+                Measure(s);
                 Changes(before, now);
                 before = now;
                 TrackBatch(s);
@@ -183,11 +262,11 @@ namespace Dl
                 if (before.TryGetValue(d.Gid, out old) && old.Status == d.Status && old.IsSeeding == d.IsSeeding) continue;
                 if (old == null) old = new Download();
                 if (d.IsComplete && !d.IsMetadata)
-                    Event(LogKind.Ok, "Downloaded " + d.Name + (d.Total > 0 ? " (" + Util.Size(d.Total) + ")" : "") + " to " + d.Dir.Replace('/', '\\'));
+                    Event(LogKind.Ok, FinishedLine(d, " to " + d.Dir.Replace('/', '\\')));
                 else if (d.IsComplete && d.IsMetadata)
                     Event(LogKind.Info, "Got the torrent's details for " + d.Name + " - its files download next");
                 else if (d.IsSeeding && !old.IsSeeding)
-                    Event(LogKind.Ok, "Downloaded " + d.Name + (d.Total > 0 ? " (" + Util.Size(d.Total) + ")" : "") + " - now seeding (sharing it with others)");
+                    Event(LogKind.Ok, FinishedLine(d, " - now seeding (sharing it with others)"));
                 else if (d.IsError)
                 {
                     Event(LogKind.Err, d.Name + ": " + Download.FailureLine(d.ErrorCode, d.ErrorMessage));
@@ -204,6 +283,14 @@ namespace Dl
             }
         }
 
+        /// <summary>"Downloaded name to dir - 2.11 GB in 43 s at 49.0 MB/s average", or with just the size when there are no stats.</summary>
+        public static string FinishedLine(Download d, string where)
+        {
+            string stats = StatsLine(d);
+            if (stats.Length > 0) return "Downloaded " + d.Name + where + " - " + stats.Substring("Downloaded ".Length);
+            return "Downloaded " + d.Name + (d.Total > 0 ? " (" + Util.Size(d.Total) + ")" : "") + where;
+        }
+
         static void TrackBatch(Snapshot s)
         {
             double t = clock.Elapsed.TotalSeconds;
@@ -213,7 +300,7 @@ namespace Dl
                 if (busy)
                 {
                     // a new batch when work starts again more than 10 s after everything had finished
-                    if (idleSince >= 0 && t - idleSince > 10) { batch.Clear(); BatchNumber++; }
+                    if (idleSince >= 0 && t - idleSince > 10) { batch.Clear(); batchActive = 0; BatchNumber++; }
                     idleSince = -1;
                     foreach (var d in s.All) if (d.Unfinished || d.IsSeeding) batch.Add(d.Gid);
                 }
@@ -288,7 +375,8 @@ namespace Dl
                         if (item.Kind == LinkKind.Torrent) gid = rpc.AddTorrent(File.ReadAllBytes(item.Value), o, pos);
                         else if (item.Kind == LinkKind.Metalink) gid = string.Join(",", rpc.AddMetalink(File.ReadAllBytes(item.Value), o, pos));
                         else gid = rpc.AddUri(new[] { item.Value }, o, pos);
-                        foreach (var g in gid.Split(',')) { sources[g] = item; addedWith[g] = opt; }
+                        double at = clock.Elapsed.TotalSeconds;
+                        foreach (var g in gid.Split(',')) { sources[g] = item; addedWith[g] = opt; timing.GetOrAdd(g, x => new Timing()).AddedAt = at; }
                         if (pos >= 0) pos++;
                         added++;
                         Event(LogKind.Info, (opt.Paused ? "Added paused: " : "Added: ") + item.Name + (item.Kind == LinkKind.Uri && !item.IsMagnet ? "  (" + item.Where + ")" : ""));

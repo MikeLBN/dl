@@ -226,6 +226,30 @@ namespace Dl
             return string.Format("{0:00}:{1:00}:{2:00}", Math.Floor(ts.TotalHours), ts.Minutes, ts.Seconds);
         }
 
+        /// <summary>How long something took, for the stats lines: "43 s", "2 min 05 s", "1 h 03 min".</summary>
+        public static string Took(double sec)
+        {
+            if (sec < 0 || double.IsNaN(sec) || double.IsInfinity(sec)) return "";
+            long s = (long)Math.Round(sec);
+            if (sec < 1) return "under a second";
+            if (s < 60) return s + " s";
+            if (s < 3600) return string.Format("{0} min {1:00} s", s / 60, s % 60);
+            return string.Format("{0} h {1:00} min", s / 3600, (s % 3600) / 60);
+        }
+
+        /// <summary>The finished line, like rc's: "Downloaded 2.11 GB in 43 s at 49.0 MB/s average".
+        /// fetched is what came in this time (less than total when it carried on from an earlier part).</summary>
+        public static string Stats(long fetched, long total, double secs)
+        {
+            if (secs < 0 || fetched < 0) return "";
+            string what = total > 0 && fetched > 0 && fetched < total - total / 100
+                ? "the last " + Size(fetched) + " of " + Size(total)
+                : Size(total > 0 ? total : fetched);
+            string line = "Downloaded " + what + " in " + Took(secs);
+            if (secs >= 0.5 && fetched > 0) line += " at " + Size(fetched / secs) + "/s average";
+            return line;
+        }
+
         public static string Eta(double sec)
         {
             if (sec < 0 || double.IsNaN(sec) || double.IsInfinity(sec)) return "";

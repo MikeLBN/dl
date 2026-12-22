@@ -363,11 +363,26 @@ namespace Dl
             pctLbl.Text = total > 0 && (busy || paused > 0) ? Math.Floor(pct).ToString("N0") + "%" : !busy && rows.Count > 0 && paused == 0 && total > 0 ? "100%" : "";
 
             var st = new List<string>();
-            if (total > 0) st.Add(Util.Size(done) + " of " + Util.Size(total) + (unknown > 0 ? " (+" + unknown + " of unknown size)" : ""));
+            bool finishedBatch = !busy && rows.Count > 0 && paused == 0;
+            int bFiles; long bFetched; double bSecs;
+            bool batchStats = finishedBatch && Core.BatchStats(s, out bFiles, out bFetched, out bSecs);
+            if (total > 0 && !batchStats) st.Add(Util.Size(done) + " of " + Util.Size(total) + (unknown > 0 ? " (+" + unknown + " of unknown size)" : ""));
             if (busy && s.Speed > 0 && total > done) st.Add(Util.Eta((total - done) / (double)s.Speed));
-            if (!busy && rows.Count > 0 && paused == 0) st.Add(Fmt.Count(s.Stopped.Count(d => d.IsComplete && !d.IsMetadata), "file downloaded", "files downloaded") + (failed > 0 ? ", " + failed + " failed" : ""));
+            string avg = "";
+            if (!busy && rows.Count > 0 && paused == 0)
+            {
+                int files; long fetched; double secs;
+                string count = Fmt.Count(s.Stopped.Count(d => d.IsComplete && !d.IsMetadata), "file downloaded", "files downloaded") + (failed > 0 ? ", " + failed + " failed" : "");
+                // the queue's total once it has finished, like rc: "3 files downloaded: 6.20 GB in 2 min 05 s at 50.8 MB/s average"
+                if (Core.BatchStats(s, out files, out fetched, out secs))
+                {
+                    count += ": " + Util.Stats(fetched, 0, secs).Substring("Downloaded ".Length);
+                    if (secs >= 0.5 && fetched > 0) avg = "average " + Util.Size(fetched / secs) + "/s";
+                }
+                st.Add(count);
+            }
             statusLbl.Text = string.Join(Util.Dot, st);
-            speedLbl.Text = busy ? Util.Size(s.Speed) + "/s" : s.UpSpeed > 0 ? "\u2191 " + Util.Size(s.UpSpeed) + "/s" : "";
+            speedLbl.Text = busy ? Util.Size(s.Speed) + "/s" : s.UpSpeed > 0 ? "\u2191 " + Util.Size(s.UpSpeed) + "/s" : avg;
 
             pauseBtn.Enabled = busy || paused > 0;
             pauseBtn.Text = !busy && paused > 0 ? "Resume all" : "Pause all";

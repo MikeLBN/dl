@@ -208,6 +208,7 @@ static partial class Tests
         {
             var one = RandomBytes(500 * 1024, 4); srv.Files["/files/report%20final.pdf"] = one;
             var slow = RandomBytes(2 * 1024 * 1024, 5); srv.Files["/slow/c.bin"] = slow;
+            srv.Files["/slow/timed.bin"] = RandomBytes(1024 * 1024, 6);
             Core.Start();
             try
             {
@@ -218,6 +219,21 @@ static partial class Tests
                 int from = 0;
                 var ev = Core.EventsFrom(ref from);
                 Check(ev.Any(e => e.Kind == LogKind.Ok && e.Text.StartsWith("Downloaded report final.pdf")), "core: log says it was downloaded");
+                var quick = Core.Last.Stopped.First(x => x.IsComplete);
+                Check(Core.StatsLine(quick).StartsWith("Downloaded 500 KB in "), "core: a quick download gets its stats too  [" + Core.StatsLine(quick) + "]");
+
+                // a download that takes a few seconds: its row and its log line say how long it took and the average speed
+                Core.Add(new[] { new LinkItem(LinkKind.Uri, srv.Url("/slow/timed.bin")) }, new Core.AddOptions());
+                Check(Until(() => Core.Last.Stopped.Any(x => x.IsComplete && x.Name == "timed.bin"), 30), "core: timed download finished");
+                var timed = Core.Last.Stopped.First(x => x.IsComplete && x.Name == "timed.bin");
+                long tf, tt; double ts;
+                Check(Core.StatsFor(timed.Gid, out tf, out tt, out ts) && tf == 1024 * 1024 && ts > 1 && ts < 20, "core: stats count the bytes and the downloading time (" + ts.ToString("N1") + " s)");
+                string right, info;
+                DownloadList.Describe(timed, out right, out info);
+                Check(right == "Done" && info.StartsWith("Downloaded 1.0 MB in ") && info.Contains("/s average"), "core: the finished row shows its stats  [" + info + "]");
+                Check(Until(() => { int f2 = from; return Core.EventsFrom(ref f2).Any(e => e.Text.StartsWith("Downloaded timed.bin to ") && e.Text.Contains("/s average")); }, 5), "core: the log line has the stats");
+                int bf; long bb; double bs;
+                Check(Until(() => Core.BatchStats(Core.Last, out bf, out bb, out bs) && bf >= 2, 15), "core: the finished queue has total stats");
 
                 Core.Add(new[] { new LinkItem(LinkKind.Uri, srv.Url("/slow/c.bin")) }, new Core.AddOptions { Paused = true, Out = "renamed.bin" });
                 Check(Until(() => Core.Last.Waiting.Any(x => x.IsPaused), 10), "core: added paused");
@@ -328,6 +344,7 @@ static partial class Tests
         var w2 = Http("w2", "waiting", 0, 0, 0, ""); w2.Uris.Clear(); w2.Uris.Add("https://example.com/files/manual.pdf"); w2.Position = 1; s.Waiting.Add(w2);
         var p = Http("p1", "paused", 300L * 1048576, 120L * 1048576, 0, "C:/Users/Mike/Downloads/podcast-archive.zip"); p.Position = 2; s.Waiting.Add(p);
         s.Stopped.Add(Http("c1", "complete", 34L * 1048576, 34L * 1048576, 0, "C:/Users/Mike/Downloads/vlc-3.0.21-win64.exe"));
+        Core.SetStatsForTest("c1", 34L * 1048576, 34L * 1048576, 3.2);
         var e = Http("e1", "error", 0, 0, 0, "C:/Users/Mike/Downloads/old-driver.exe"); e.ErrorCode = "3"; e.ErrorMessage = "Resource not found"; s.Stopped.Add(e);
         return s;
     }

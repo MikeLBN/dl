@@ -78,13 +78,14 @@ The x on a row takes a link off; **Clear** empties the shelf. **Keep on top** ke
 - **Overall progress** of everything you added, a **speed graph** that carries on from one download to the next, time left, taskbar progress
 - **The queue:** running downloads first, then the waiting ones in their order (*Next in line*, *2nd in line*…), then finished ones. Each row has its name, a thin colored bar, size, speed, time left and connections, and two buttons:
   - pause / resume, and **x** to cancel (the part that's already downloaded is deleted - a finished file never is)
-  - finished: show in folder, and x to take it off the list (the file stays)
+  - finished: its stats, like rc's (*Downloaded 2.11 GB in 43 s at 50.2 MB/s average*), show in folder, and x to take it off the list (the file stays). The time counts only downloading, not paused time
+- **When the queue finishes**, the status line gives the total (*3 files downloaded: 6.20 GB in 2 min 05 s at 50.8 MB/s average*) and the average speed shows where the speed was
   - failed: try again (it continues from what's there when the server allows it), and x
 - **Right-click** a row: open, show in folder, pause, resume, try again, **move to the top / up / down / to the end of the queue**, copy link, cancel
 - **Drop links on the window or press Ctrl+V** to download them straight away
 - **Pause all / Resume all**, **Open folder**, **Settings**, **Clear finished**
 - **Speed limit** right in the window (no limit, 256 KB/s … 50 MB/s), **Close when done**, **Keep on top**
-- **The log** says what happened in plain words: added, downloaded (size and folder), failed and why (*The file wasn't found on the server*, *There isn't enough free disk space*…, with aria2's own message too)
+- **The log** says what happened in plain words: added, downloaded (folder, size, time and average speed), failed and why (*The file wasn't found on the server*, *There isn't enough free disk space*…, with aria2's own message too)
 - **Floating progress widget:** while something downloads and no dl window is in front, a small circle floats above other windows: the thick inner ring is everything together, the thin outer ring the fastest download, the speed is in the middle (yellow when paused). Hover for details, click to open the downloads, drag to move it - it remembers the spot
 - **Closing the window while downloading** asks: keep downloading in the background (the circle shows it), or quit - the queue is saved and unfinished downloads continue the next time dl starts. Settings can make it always do one of them
 - The PC doesn't go to sleep while something downloads (Settings)
