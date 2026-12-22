@@ -405,6 +405,12 @@ namespace Dl
 
         protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); UpdateHeight(); }
 
+        /// <summary>The width that shows the whole title next to the control.</summary>
+        public int MinimumWidth
+        {
+            get { return Sc(16) * 2 + Sc(12) + TextRenderer.MeasureText(title.Text, title.Font).Width + control.Width; }
+        }
+
         // the height is already worked out in real pixels for this display: Windows' scaling for 125 % / 150 % / 175 %
         // must not grow it a second time (it would push the cards below the window's end)
         protected override void ScaleControl(SizeF factor, BoundsSpecified specified)

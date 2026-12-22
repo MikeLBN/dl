@@ -100,6 +100,7 @@ namespace Dl
         }
 
         protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e); ItemHeight = Font.Height + 12; }
+        protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); Invalidate(); }
 
         Rectangle XRect(Rectangle row) { int s = row.Height - 8; return new Rectangle(row.Right - s - 2, row.Top + 4, s, s); }
 

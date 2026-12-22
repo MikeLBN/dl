@@ -164,8 +164,44 @@ namespace Dl
     /// <summary>Form with the theme's colours and (in dark mode) a dark title bar.</summary>
     public class ThemedForm : Form
     {
+        FormWindowState lastState = FormWindowState.Normal;
         public ThemedForm() { BackColor = Theme.Back; ForeColor = Theme.Text; }
         protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); Theme.TitleBar(Handle); }
+
+        // while the window is being resized, Windows paints all of it in one go (WS_EX_COMPOSITED): no smears from
+        // rounded cards and labels painting one after another, no half-drawn controls. Afterwards everything is drawn fresh.
+        const int GWL_EXSTYLE = -20, WS_EX_COMPOSITED = 0x02000000;
+        public bool Composited { get; private set; }
+        protected override void OnResizeBegin(EventArgs e) { base.OnResizeBegin(e); SetComposited(true); }
+        protected override void OnResizeEnd(EventArgs e) { base.OnResizeEnd(e); SetComposited(false); Invalidate(true); }
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            // maximize, restore and snapping don't send ResizeBegin/End
+            if (WindowState != lastState) { lastState = WindowState; Invalidate(true); }
+        }
+        void SetComposited(bool on)
+        {
+            if (!IsHandleCreated) return;
+            int ex = Native.GetWindowLong(Handle, GWL_EXSTYLE);
+            Native.SetWindowLong(Handle, GWL_EXSTYLE, on ? ex | WS_EX_COMPOSITED : ex & ~WS_EX_COMPOSITED);
+            Composited = on;
+        }
+
+        /// <summary>The smallest client area that shows every control whole (empty: no need).</summary>
+        protected virtual Size ContentMinimum() { return Size.Empty; }
+
+        /// <summary>Raises the minimum window size to what the controls need at this display scaling (never past the screen).</summary>
+        public void ApplyContentMinimum()
+        {
+            var c = ContentMinimum();
+            if (c.IsEmpty) return;
+            var border = Size - ClientSize;
+            var work = Screen.FromControl(this).WorkingArea;
+            int w = Math.Min(work.Width, Math.Max(MinimumSize.Width, c.Width + border.Width));
+            int h = Math.Min(work.Height, Math.Max(MinimumSize.Height, c.Height + border.Height));
+            MinimumSize = new Size(w, h);
+        }
     }
 
     /// <summary>White rounded card on the grey window background.</summary>
@@ -341,20 +377,36 @@ namespace Dl
                                   TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);
         }
 
+        System.Windows.Forms.Timer remeasure;
+
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (Math.Abs(ClientSize.Width - lastWidth) < 8) return;
+            Invalidate();
+            if (ClientSize.Width == lastWidth) return;
+            // re-measure the wrapped lines for the new width once the width stops changing (not on every step of a drag)
+            if (remeasure == null)
+            {
+                remeasure = new System.Windows.Forms.Timer { Interval = 120 };
+                remeasure.Tick += (s, x) => { remeasure.Stop(); Remeasure(); };
+            }
+            remeasure.Stop(); remeasure.Start();
+        }
+
+        public void Remeasure()
+        {
+            if (ClientSize.Width == lastWidth) return;
             lastWidth = ClientSize.Width;
-            // re-measure wrapped lines for the new width
+            bool atEnd = Items.Count == 0 || TopIndex + 1 >= Items.Count - Math.Max(1, ClientSize.Height / Math.Max(1, Font.Height));
+            int top = TopIndex;
             BeginUpdate();
             Items.Clear();
             foreach (var x in all) Items.Add(x);
-            if (Items.Count > 0) TopIndex = Items.Count - 1;
+            if (Items.Count > 0) TopIndex = atEnd ? Items.Count - 1 : Math.Min(top, Items.Count - 1);
             EndUpdate();
         }
 
-        protected override void Dispose(bool disposing) { if (disposing) bold.Dispose(); base.Dispose(disposing); }
+        protected override void Dispose(bool disposing) { if (disposing) { bold.Dispose(); if (remeasure != null) remeasure.Dispose(); } base.Dispose(disposing); }
     }
 
     /// <summary>Label that never wraps and shows "..." when the text is too long.</summary>

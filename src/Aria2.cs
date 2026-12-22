@@ -477,6 +477,8 @@ namespace Dl
 
         public static string SessionFile { get { return Path.Combine(AppPaths.Data, "session.txt"); } }
         public static string LogFile { get { return Path.Combine(AppPaths.Data, "aria2.log"); } }
+        public static string DhtFile { get { return Path.Combine(AppPaths.Data, "dht.dat"); } }
+        public static string DhtFile6 { get { return Path.Combine(AppPaths.Data, "dht6.dat"); } }
 
         public static string Q(string s)
         {
@@ -504,6 +506,14 @@ namespace Dl
                 // a dropped or slow connection gets more tries before the download counts as failed
                 "--max-tries=8", "--retry-wait=5", "--connect-timeout=30", "--timeout=60",
                 "--max-download-result=1000",
+                // reserve a big file's space at once (NTFS) instead of writing zeros first, which kept large downloads at 0 % for a long time
+                "--file-allocation=falloc",
+                // torrents start faster: DHT remembers the peers it knew between runs and has a known starting point,
+                // peers on the local network and peer exchange help, and a tracker that doesn't answer is given up on sooner
+                "--enable-dht=true", Q("--dht-file-path=" + DhtFile), Q("--dht-file-path6=" + DhtFile6),
+                "--dht-entry-point=dht.transmissionbt.com:6881",
+                "--bt-enable-lpd=true", "--enable-peer-exchange=true",
+                "--bt-tracker-connect-timeout=10", "--bt-tracker-timeout=20", "--bt-max-peers=80",
                 Q("--save-session=" + SessionFile), "--save-session-interval=20",
                 Q("--log=" + LogFile), "--log-level=warn",
                 "--console-log-level=error", "--summary-interval=0", "--show-console-readout=false", "--enable-color=false",
@@ -511,6 +521,7 @@ namespace Dl
             if (hasSession) a.Add(Q("--input-file=" + SessionFile));
             if (!o.ResumeOnStart) a.Add("--pause=true");
             if (o.NoIPv6) a.Add("--disable-ipv6=true");
+            else { a.Add("--enable-dht6=true"); a.Add("--dht-entry-point6=dht.transmissionbt.com:6881"); }
             string s = string.Join(" ", a);
             if (!string.IsNullOrWhiteSpace(o.Extra)) s += " " + o.Extra.Trim();
             return s;

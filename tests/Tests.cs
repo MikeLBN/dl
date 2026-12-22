@@ -49,6 +49,7 @@ static partial class Tests
         {
             Run("aria2 downloads", Aria2Tests);
             Run("core", CoreTests);
+            Run("torrent (real, from the internet - only reported)", TorrentTrial);
             Run("setup", SetupTestsOnWindows);
             Run("windows", AllWindowTests);
         }
@@ -245,8 +246,12 @@ static partial class Tests
         Check(a.EndsWith(" --user-agent=X"), "aria2: extra options last");
         Check(a.Contains("--max-tries=8") && a.Contains("--retry-wait=5") && a.Contains("--connect-timeout=30"), "aria2: retries a broken connection before giving up");
         Check(!a.Contains("--disable-ipv6"), "aria2: IPv6 allowed by default");
+        Check(a.Contains("--file-allocation=falloc"), "aria2: big files get their space at once, not after writing zeros");
+        Check(a.Contains("--dht-file-path=") && a.Contains("dht.dat") && a.Contains("--dht-entry-point=") && a.Contains("--bt-enable-lpd=true") && a.Contains("--enable-peer-exchange=true"), "aria2: torrents start faster (DHT kept between runs, local peers, peer exchange)");
+        Check(a.Contains("--enable-dht6=true"), "aria2: DHT over IPv6 too when IPv6 is used");
         o.NoIPv6 = true;
-        Check(Aria2Daemon.Arguments(o, 1, "s", 1, false).Contains("--disable-ipv6=true"), "aria2: IPv4 only when asked");
+        string a4 = Aria2Daemon.Arguments(o, 1, "s", 1, false);
+        Check(a4.Contains("--disable-ipv6=true") && !a4.Contains("--enable-dht6") && a4.Contains("--enable-dht=true"), "aria2: IPv4 only when asked, DHT stays on over IPv4");
         Check(!Network.UseIPv4Only("on") && Network.UseIPv4Only("off"), "IPv6 setting: always / never");
         Check(Network.IsGlobal(IPAddress.Parse("2a01:110::1")) && !Network.IsGlobal(IPAddress.Parse("fe80::1")) && !Network.IsGlobal(IPAddress.Parse("fd00::5"))
               && !Network.IsGlobal(IPAddress.Parse("2001:0:5ef5:79fd::1")) && !Network.IsGlobal(IPAddress.Parse("10.0.0.1")), "IPv6: only global addresses count (not link-local, private, Teredo or IPv4)");
@@ -323,6 +328,15 @@ static partial class Tests
         Eq("3rd in line", info, "row: 3rd in line");
         DownloadList.Describe(Http("e", "error", 0, 0, 0, ""), out right, out info);
         Check(right == "Failed", "row: failed");
+        var tor = Http("t1", "active", 2900L * 1048576, 0, 0, "D:/linuxmint.iso"); tor.IsTorrent = true; tor.Connections = 0;
+        DownloadList.Describe(tor, out right, out info);
+        Check(info.Contains("looking for peers"), "row: a torrent with no peers yet says it's looking for them  [" + info + "]");
+        tor.Connections = 12; tor.Seeders = 9; tor.Speed = 3 * 1048576; tor.Done = 10 * 1048576;
+        DownloadList.Describe(tor, out right, out info);
+        Check(info.Contains("12 peers (9 seeders)"), "row: torrent peers and seeders  [" + info + "]");
+        var meta = Http("m1", "active", 0, 0, 0, ""); meta.IsTorrent = true; meta.IsMetadata = true; meta.Connections = 0;
+        DownloadList.Describe(meta, out right, out info);
+        Check(info.StartsWith("Getting the torrent's details from peers") && info.Contains("looking for peers"), "row: magnet link still getting its details  [" + info + "]");
 
         // finished stats, like rc's "average ..." line
         Eq("43 s", Util.Took(43.2), "took: seconds");

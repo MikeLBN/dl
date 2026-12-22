@@ -84,6 +84,7 @@ namespace Dl
             Load += (s, e) =>
             {
                 if (Buttons.Controls.Count > 0) Footer.Height = Buttons.Controls[0].GetPreferredSize(Size.Empty).Height + Footer.Padding.Vertical;
+                ApplyContentMinimum();
                 FitWidths();
             };
             // don't open with a field's whole text selected
@@ -106,6 +107,27 @@ namespace Dl
             Rectangle work = Screen.FromControl(near).WorkingArea;
             Rectangle centerOn = Owner != null && StartPosition == FormStartPosition.CenterParent ? Owner.Bounds : work;
             Bounds = FitBounds(Bounds, work, centerOn);
+        }
+
+        /// <summary>Wide enough for everything in the footer side by side, and for the widest setting row (its title and its control).</summary>
+        protected override Size ContentMinimum()
+        {
+            float k; using (var g = CreateGraphics()) k = g.DpiX / 96f;
+            int foot = Footer.Padding.Horizontal + (int)(24 * k);
+            foreach (Control c in Footer.Controls) if (c.Visible) foot += c.GetPreferredSize(Size.Empty).Width + c.Margin.Horizontal;
+            int card = 0;
+            foreach (Control c in AllControls(List)) { var sc = c as SettingCard; if (sc != null) card = Math.Max(card, sc.MinimumWidth); }
+            int column = card > 0 ? card + List.Padding.Horizontal + SystemInformation.VerticalScrollBarWidth : 0;
+            return new Size(Math.Max(foot, column), 0);
+        }
+
+        static IEnumerable<Control> AllControls(Control parent)
+        {
+            foreach (Control c in parent.Controls)
+            {
+                yield return c;
+                foreach (var x in AllControls(c)) yield return x;
+            }
         }
 
         public static Rectangle FitBounds(Rectangle window, Rectangle work, Rectangle centerOn)

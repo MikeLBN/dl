@@ -197,6 +197,58 @@ static partial class Tests
         }
     }
 
+    // ------------------------------------------------------------------ a real torrent (reported, never fails the build:
+    // whether peers answer a cloud runner is up to the internet)
+    static void TorrentTrial()
+    {
+        string dir = Path.Combine(dataDir, "torrent");
+        Directory.CreateDirectory(dir);
+        string torrentUrl = null;
+        try
+        {
+            using (var wc = new WebClient())
+            {
+                string list = wc.DownloadString("https://cdimage.debian.org/debian-cd/current/amd64/bt-cd/");
+                var m = System.Text.RegularExpressions.Regex.Match(list, "href=\"(debian-[0-9.]+-amd64-netinst\\.iso\\.torrent)\"");
+                if (m.Success) torrentUrl = "https://cdimage.debian.org/debian-cd/current/amd64/bt-cd/" + m.Groups[1].Value;
+            }
+        }
+        catch (Exception ex) { Console.WriteLine("INFO  torrent: couldn't read Debian's torrent list: " + ex.Message); }
+        if (torrentUrl == null) { Console.WriteLine("INFO  torrent: no Debian netinst torrent found, skipped"); return; }
+        var d = new Aria2Daemon();
+        try
+        {
+            d.Start(new DaemonOptions { Dir = dir, MaxDownloads = 1, Connections = 8, Seed = false, NoIPv6 = !Network.HasIPv6Route() });
+            var rpc = d.Rpc;
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            rpc.AddUri(new[] { torrentUrl }, new Dictionary<string, string> { { "dir", dir } }, -1);
+            double firstPeer = -1, firstByte = -1;
+            long done = 0; int peers = 0, seeders = 0;
+            string row = "";
+            while (sw.Elapsed.TotalSeconds < 90)
+            {
+                Thread.Sleep(500);
+                var snap = rpc.Snapshot();
+                var t = snap.All.FirstOrDefault(x => x.IsTorrent && !x.IsMetadata);
+                if (t == null) continue;
+                peers = t.Connections; seeders = t.Seeders; done = t.Done;
+                if (firstPeer < 0 && t.Connections > 0) firstPeer = sw.Elapsed.TotalSeconds;
+                if (firstByte < 0 && t.Done > 0) firstByte = sw.Elapsed.TotalSeconds;
+                string right; DownloadList.Describe(t, out right, out row);
+                if (firstByte >= 0 && sw.Elapsed.TotalSeconds - firstByte > 10) break;
+            }
+            Console.WriteLine("INFO  torrent: " + Path.GetFileName(torrentUrl) + ": first peer after " + (firstPeer < 0 ? "never" : firstPeer.ToString("N1") + " s")
+                              + ", first data after " + (firstByte < 0 ? "never" : firstByte.ToString("N1") + " s") + ", " + Util.Size(done) + " in " + sw.Elapsed.TotalSeconds.ToString("N0")
+                              + " s, " + peers + " peers (" + seeders + " seeders)  row: [" + row + "]");
+        }
+        catch (Exception ex) { Console.WriteLine("INFO  torrent: " + ex.Message); }
+        finally
+        {
+            d.Stop();
+            try { Directory.Delete(dir, true); } catch { }
+        }
+    }
+
     // ------------------------------------------------------------------ dl's Core (what the windows use)
     static void CoreTests()
     {
@@ -335,6 +387,71 @@ static partial class Tests
         finally { try { f.Hide(); f.Dispose(); } catch { } }
     }
 
+    // ------------------------------------------------------------------ resizing: nothing cut off at the smallest size
+    /// <summary>Controls that stick out of their parent (or start left of it), and fixed siblings that overlap.
+    /// Columns that scroll are left out: there the cards' width is checked instead.</summary>
+    static List<string> Clipped(Control parent)
+    {
+        var bad = new List<string>();
+        var kids = parent.Controls.Cast<Control>().Where(c => c.Visible).ToList();
+        bool scrolls = parent is ScrollableControl && ((ScrollableControl)parent).AutoScroll;
+        foreach (var c in kids)
+        {
+            string id = c.GetType().Name + (c.Text.Length > 0 ? " '" + c.Text + "'" : "");
+            if (scrolls)
+            {
+                if ((c is Card || c is CommandCard) && c.Width > parent.ClientSize.Width) bad.Add(id + " wider than its column");
+            }
+            else
+            {
+                var pr = parent.ClientRectangle;
+                if (c.Left < -1 || c.Top < -1 || c.Right > pr.Right + 1 || c.Bottom > pr.Bottom + 1) bad.Add(id + " " + c.Bounds + " outside " + parent.GetType().Name + " " + pr);
+            }
+            bad.AddRange(Clipped(c));
+        }
+        if (!scrolls && !(parent is FlowLayoutPanel) && !(parent is TableLayoutPanel))
+        {
+            var fixedOnes = kids.Where(c => c.Dock != DockStyle.Fill && c.Width > 2 && c.Height > 2).ToList();
+            for (int i = 0; i < fixedOnes.Count; i++)
+                for (int j = i + 1; j < fixedOnes.Count; j++)
+                    if (Rectangle.Intersect(fixedOnes[i].Bounds, fixedOnes[j].Bounds).Width > 2 && Rectangle.Intersect(fixedOnes[i].Bounds, fixedOnes[j].Bounds).Height > 2)
+                        bad.Add(fixedOnes[i].GetType().Name + " '" + fixedOnes[i].Text + "' overlaps " + fixedOnes[j].GetType().Name + " '" + fixedOnes[j].Text + "'");
+        }
+        return bad;
+    }
+
+    /// <summary>Shrinks a window to its smallest size: everything still shows whole. Then a big size, then the smallest again.</summary>
+    static void ResizeTest(Form f, string name)
+    {
+        try
+        {
+            f.StartPosition = FormStartPosition.Manual;
+            f.Location = new Point(0, 0);
+            f.ShowInTaskbar = false;
+            f.Show();
+            for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+            var work = Screen.FromControl(f).WorkingArea;
+            f.Size = new Size(work.Width, work.Height);
+            for (int i = 0; i < 5; i++) { Application.DoEvents(); Thread.Sleep(20); }
+            var big = Clipped(f);
+            Check(big.Count == 0, "resize: " + name + " at full screen shows everything  " + string.Join("; ", big.Take(4)));
+            f.Size = new Size(1, 1);   // Windows stops it at the minimum size
+            for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+            Check(f.Size == f.MinimumSize, "resize: " + name + " stops at its minimum size " + f.MinimumSize);
+            var small = Clipped(f);
+            Check(small.Count == 0, "resize: " + name + " at its smallest (" + f.Size + ") cuts nothing off  " + string.Join("; ", small.Take(4)));
+            string dir = Path.Combine(AppPaths.ExeDir, "shots");
+            Directory.CreateDirectory(dir);
+            using (var bmp = new Bitmap(f.Width, f.Height))
+            {
+                f.DrawToBitmap(bmp, new Rectangle(0, 0, f.Width, f.Height));
+                bmp.Save(Path.Combine(dir, name + "-smallest.png"), ImageFormat.Png);
+            }
+        }
+        catch (Exception ex) { Check(false, "resize: " + name + " - " + ex); }
+        finally { try { f.Hide(); f.Dispose(); } catch { } }
+    }
+
     static Snapshot SampleSnapshot(double speedWave)
     {
         var s = new Snapshot { Ok = true, Speed = (long)(18 * 1048576 * speedWave) };
@@ -384,6 +501,15 @@ static partial class Tests
         Shot(new CloseDialog(3), "close-" + suffix);
         Shot(new Aria2Form(), "aria2-" + suffix);
         Shot(new UninstallDialog(), "uninstall-" + suffix);
+
+        var rmain = new MainForm();
+        rmain.ShowForTest(SampleSnapshot(1));
+        ResizeTest(rmain, "downloads-" + suffix);
+        var rshelf = new ShelfForm();
+        rshelf.AddItems(new[] { new LinkItem(LinkKind.Uri, "https://releases.ubuntu.com/24.04/ubuntu-24.04.1-desktop-amd64.iso") });
+        ResizeTest(rshelf, "shelf-" + suffix);
+        try { File.Delete(Path.Combine(AppPaths.Data, "shelf.txt")); } catch { }
+        ResizeTest(new SettingsForm(), "settings-" + suffix);
         Settings.Set("DownloadDir", "");
     }
 

@@ -108,7 +108,7 @@ namespace Dl
             }
             else if (d.IsActive)
             {
-                if (d.IsMetadata) { right = ""; parts.Add("Getting the torrent's details"); if (d.Seeders > 0 || d.Connections > 0) parts.Add(Fmt.Count(Math.Max(d.Seeders, d.Connections), "peer", "peers")); }
+                if (d.IsMetadata) { right = ""; parts.Add("Getting the torrent's details from peers"); parts.Add(d.Connections > 0 ? Peers(d) : "looking for peers"); }
                 else
                 {
                     right = d.Total > 0 ? Math.Floor(d.Pct).ToString("N0") + "%" : "";
@@ -118,8 +118,9 @@ namespace Dl
                         parts.Add(Util.Size(d.Speed) + "/s");
                         if (d.Total > d.Done) parts.Add(Util.Eta((d.Total - d.Done) / (double)d.Speed));
                     }
+                    else if (d.IsTorrent && d.Connections == 0) parts.Add("looking for peers");
                     else if (d.Done > 0 || d.Total > 0) parts.Add("waiting for data");
-                    if (d.Connections > 0) parts.Add(d.IsTorrent ? Fmt.Count(d.Connections, "peer", "peers") : Fmt.Count(d.Connections, "connection", "connections"));
+                    if (d.Connections > 0) parts.Add(d.IsTorrent ? Peers(d) : Fmt.Count(d.Connections, "connection", "connections"));
                 }
             }
             else if (d.IsWaiting)
@@ -144,6 +145,14 @@ namespace Dl
             else if (d.IsError) { right = "Failed"; parts.Add(Download.ErrorText(d.ErrorCode, d.ErrorMessage)); }
             else if (d.IsRemoved) { right = "Cancelled"; }
             info = string.Join(dot, parts);
+        }
+
+        /// <summary>"12 peers (9 seeders)".</summary>
+        public static string Peers(Download d)
+        {
+            string p = Fmt.Count(d.Connections, "peer", "peers");
+            if (d.Seeders > 0) p += " (" + Fmt.Count(d.Seeders, "seeder", "seeders") + ")";
+            return p;
         }
 
         public static string Ordinal(int n)
@@ -216,6 +225,10 @@ namespace Dl
             }
             base.WndProc(ref m);
         }
+
+        // a list box only repaints the newly uncovered strip when it grows; the percentage and the buttons sit at the
+        // right edge, so the whole list is drawn again whenever its size changes
+        protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); Invalidate(); }
 
         protected override void OnDrawItem(DrawItemEventArgs e)
         {

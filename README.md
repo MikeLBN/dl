@@ -100,7 +100,7 @@ The x on a row takes a link off; **Clear** empties the shelf. **Keep on top** ke
 - **Overall progress** of everything you added, a **speed graph** that carries on from one download to the next, time left, taskbar progress
 - **The queue:** running downloads first, then the waiting ones in their order (*Next in line*, *2nd in line*…), then finished ones. Each row has its name, a thin colored bar, size, speed, time left and connections, and two buttons:
   - pause / resume, and **x** to cancel (the part that's already downloaded is deleted - a finished file never is)
-  - finished: its stats (*Downloaded 2.11 GB in 43 s at 50.2 MB/s average*), show in folder, and x to take it off the list (the file stays). The time counts only downloading, not paused time
+  - finished: its stats (*Downloaded 2.11 GB in 43 s at 50.2 MB/s average*), show in folder, and x to take it off the list (the file stays). The time starts when data first comes in (not while a torrent looks for peers) and doesn't count paused time
   - failed: try again (it continues from what's there when the server allows it), and x
 - **When the queue finishes**, the status line gives the total (*3 files downloaded: 6.20 GB in 2 min 05 s at 50.8 MB/s average*) and the average speed shows where the speed was
 - **Right-click** a row: open, show in folder, pause, resume, try again, **move to the top / up / down / to the end of the queue**, copy link, cancel
@@ -151,6 +151,8 @@ Settings, the log (`logs\yyyy-MM-dd.log`), aria2's log and the saved queue (`ses
 ## Connections
 
 aria2 tries a broken or slow connection again (up to 8 tries, 5 seconds apart) before a download counts as failed. **IPv6** is automatic: when this PC has no IPv6 route, aria2 connects over IPv4 only; and if a download still fails because the server's network can't be reached (Windows: *A socket operation was attempted to an unreachable network*), dl switches aria2 to IPv4 and tries that download again by itself. Settings can make it always or never use IPv6.
+
+Big files get their disk space reserved at once instead of being filled with zeros first, so a large download starts right away. **Torrents** start faster too: DHT keeps the peers it knew between runs (`dht.dat` in dl's data folder), peers on your local network and peer exchange are on, and a tracker that doesn't answer is given up on after 20 seconds. While a torrent can't start yet, its row says so: *Getting the torrent's details from peers*, *looking for peers*, or how many peers and seeders it has.
 
 ## Website
 

@@ -43,10 +43,11 @@ namespace Dl
         {
             public double Active, AddedAt = -1, Seconds;
             public long StartDone = -1, Fetched, Total;
-            public bool Finished;
+            public bool Finished, Started;   // Started: data has come in (the clock runs from then on)
         }
         static readonly ConcurrentDictionary<string, Timing> timing = new ConcurrentDictionary<string, Timing>();
         static double lastMeasure = -1, batchActive;
+        static bool batchStarted;
 
         /// <summary>The stats of a finished download, or false while it isn't finished or dl didn't see it download.</summary>
         public static bool StatsFor(string gid, out long fetched, out long total, out double secs)
@@ -76,7 +77,12 @@ namespace Dl
             double t = clock.Elapsed.TotalSeconds;
             double dt = lastMeasure < 0 ? 0 : Math.Min(t - lastMeasure, 5);
             lastMeasure = t;
-            lock (batch) if (s.Running > 0) batchActive += dt;
+            // the queue's clock starts when data first comes in (not while torrents look for peers), then runs while anything downloads
+            lock (batch)
+            {
+                if (!batchStarted && s.Speed > 0) batchStarted = true;
+                else if (batchStarted && s.Running > 0) batchActive += dt;
+            }
             foreach (var d in s.All)
             {
                 if (d.IsMetadata) continue;
@@ -86,13 +92,20 @@ namespace Dl
                 if (tm.StartDone == -1)
                 {
                     // added in this run: it started from nothing, and the time before this first reading counts too
-                    if (tm.AddedAt >= 0) { tm.StartDone = 0; if (d.IsActive || d.IsComplete || d.IsSeeding) tm.Active += Math.Max(0, t - tm.AddedAt - dt); }
+                    if (tm.AddedAt >= 0) tm.StartDone = 0;
                     else tm.StartDone = d.IsComplete || d.IsSeeding ? -2 : d.Done;
                 }
-                if (d.IsActive && !d.IsSeeding) tm.Active += dt;
+                // a download's clock starts when its speed first goes above 0 (a torrent finding peers, a slow server
+                // answering, waiting in the queue don't count), then runs while it downloads; paused time never counts
+                if (!tm.Started)
+                {
+                    if (d.Speed > 0 || (tm.StartDone >= 0 && d.Done > tm.StartDone)) tm.Started = true;
+                }
+                else if (d.IsActive && !d.IsSeeding) tm.Active += dt;
                 if ((d.IsComplete || d.IsSeeding) && tm.StartDone != -2)
                 {
                     tm.Finished = true;
+                    if (tm.Started) tm.Active += dt;   // it downloaded during the last interval too
                     tm.Total = d.Total > 0 ? d.Total : d.Done;
                     tm.Fetched = Math.Max(0, tm.Total - Math.Max(0, tm.StartDone));
                     // finished between two readings without being seen downloading: the time since it was added
@@ -100,7 +113,7 @@ namespace Dl
                     // whatever finishes belongs to the batch, also a quick one that never showed as downloading
                     lock (batch)
                     {
-                        if (idleSince >= 0 && t - idleSince > 10) { batch.Clear(); batchActive = 0; BatchNumber++; idleSince = t; }
+                        if (idleSince >= 0 && t - idleSince > 10) { batch.Clear(); batchActive = 0; batchStarted = false; BatchNumber++; idleSince = t; }
                         batch.Add(d.Gid);
                     }
                 }
@@ -311,7 +324,7 @@ namespace Dl
                 if (busy)
                 {
                     // a new batch when work starts again more than 10 s after everything had finished
-                    if (idleSince >= 0 && t - idleSince > 10) { batch.Clear(); batchActive = 0; BatchNumber++; }
+                    if (idleSince >= 0 && t - idleSince > 10) { batch.Clear(); batchActive = 0; batchStarted = false; BatchNumber++; }
                     idleSince = -1;
                     foreach (var d in s.All) if (d.Unfinished || d.IsSeeding) batch.Add(d.Gid);
                 }

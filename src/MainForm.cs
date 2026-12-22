@@ -24,6 +24,7 @@ namespace Dl
         ToggleSwitch closeOnDoneBox, onTopBox;
         FluentDropdown limitBox;
         TableLayoutPanel root;
+        FlowLayoutPanel toggles, footerButtons;
         readonly ToolTip tip = new ToolTip();
         readonly System.Windows.Forms.Timer timer;
         readonly TaskbarProgress taskbar = new TaskbarProgress();
@@ -112,7 +113,7 @@ namespace Dl
             root.Controls.Add(logCard, 0, 3);
 
             // toggles and the speed limit
-            var toggles = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 8, 0, 4), Margin = new Padding(0), BackColor = Theme.Back };
+            toggles = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 8, 0, 4), Margin = new Padding(0), BackColor = Theme.Back };
             closeOnDoneBox = new ToggleSwitch("Close when done", Settings.GetBool("CloseOnDone", false)) { AutoSize = true, Margin = new Padding(2, 4, 26, 0), ForeColor = Theme.Text };
             onTopBox = new ToggleSwitch("Keep on top", Settings.GetBool("OnTop", false)) { AutoSize = true, Margin = new Padding(0, 4, 26, 0), ForeColor = Theme.Text };
             long lim = Settings.GetInt("LimitKB", 0);
@@ -125,7 +126,7 @@ namespace Dl
 
             // footer
             var footer = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 10, 0, 0), BackColor = Theme.Back };
-            var buttons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = Theme.Back };
+            var buttons = footerButtons = new FlowLayoutPanel { Dock = DockStyle.Right, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, BackColor = Theme.Back };
             addBtn = new FluentButton("Add links\u2026") { Margin = new Padding(0) };
             pauseBtn = new FluentButton("Pause all");
             folderBtn = new FluentButton("Open folder");
@@ -180,6 +181,7 @@ namespace Dl
             base.OnLoad(e);
             TopMost = onTopBox.Checked;
             list.FitRowHeight(DeviceScale);
+            ApplyContentMinimum();
             // never taller or wider than the screen above the taskbar (small screens, 150 % scaling)
             var work = Screen.FromControl(this).WorkingArea;
             int w = Math.Min(Width, work.Width), h = Math.Min(Height, work.Height);
@@ -407,6 +409,21 @@ namespace Dl
                 }
             }
         }
+
+        /// <summary>Wide enough for the footer buttons and the toggles in one row, tall enough for the header, the progress card,
+        /// the toggles, the buttons, and a few rows of the queue and the log.</summary>
+        protected override Size ContentMinimum()
+        {
+            float k = DeviceScale;
+            int w = root.Padding.Horizontal + Math.Max(footerButtons.GetPreferredSize(Size.Empty).Width + (int)(40 * k), toggles.GetPreferredSize(Size.Empty).Width);
+            var rows = root.GetRowHeights();
+            int fixedRows = rows[0] + rows[1] + toggles.GetPreferredSize(Size.Empty).Height + toggles.Margin.Vertical + rows[5];
+            int h = root.Padding.Vertical + fixedRows + (int)(200 * k);
+            return new Size(w, h);
+        }
+
+        /// <summary>For tests: the smallest size the window can be made.</summary>
+        public Size ContentMinimumForTest() { return ContentMinimum(); }
 
         /// <summary>For tests: show a reading without aria2.</summary>
         public void ShowForTest(Snapshot s) { frozen = true; list.FitRowHeight(DeviceScale); Show(s, true); }
