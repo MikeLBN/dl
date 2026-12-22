@@ -17,6 +17,7 @@ namespace Dl
         public static volatile string StartError;          // aria2 couldn't be started - the window says why
         public static volatile bool Missing;               // ... because there's no aria2c.exe (dl offers to get one)
         public static volatile bool Ready;
+        static readonly Stopwatch readyFor = new Stopwatch();   // how long aria2 has been answering (a scheduled download missing from its list is gone)
         static volatile Snapshot last = new Snapshot();
         public static Snapshot Last { get { return last; } }
 
@@ -143,6 +144,7 @@ namespace Dl
         /// <summary>Starts aria2 (in the background, so the window can show at once) and the reading loop.</summary>
         public static void Start()
         {
+            Schedule.Load();
             worker = new Thread(WorkLoop) { IsBackground = true, Name = "dl actions" };
             worker.Start();
             poller = new Thread(PollLoop) { IsBackground = true, Name = "dl aria2 status" };
@@ -161,6 +163,7 @@ namespace Dl
                 Daemon = d;
                 StartError = null; Missing = false;
                 Ready = true;
+                readyFor.Restart();
                 Log.Write("info", "aria2 " + d.Version + " started: " + d.UsedExe);
             }
             catch (Aria2MissingException ex)
@@ -269,10 +272,15 @@ namespace Dl
                 var now = s.All.ToDictionary(d => d.Gid);
                 Measure(s);
                 Changes(before, now);
+                Schedule.Tick(s, DateTime.Now, readyFor.Elapsed.TotalSeconds > 30,
+                    g => Post(() => { var r = WaitReady(); if (r != null) try { r.Unpause(g); } catch { } }),
+                    g => Post(() => { var r = WaitReady(); if (r != null) try { r.Pause(g); } catch { } }),
+                    t => Event(LogKind.Info, t));
                 before = now;
                 TrackBatch(s);
                 last = s;
-                Native.KeepAwake(s.Running > 0 && Settings.GetBool("KeepAwake", true));
+                // also while scheduled downloads wait for their time: a sleeping PC wouldn't start them
+                Native.KeepAwake((s.Running > 0 || Schedule.Waiting(s) > 0) && Settings.GetBool("KeepAwake", true));
             }
         }
 
@@ -356,7 +364,7 @@ namespace Dl
         public class AddOptions
         {
             public string Dir = "", Out = "";
-            public bool Paused, First;
+            public bool Paused, First, Scheduled;   // Scheduled: added paused, started by the schedule
             public int Connections;
             public List<KeyValuePair<string, string>> Options = new List<KeyValuePair<string, string>>();
 
@@ -371,7 +379,7 @@ namespace Dl
                 o["dir"] = Dir.Length > 0 ? Dir : DaemonOptions.DownloadDir;
                 if (forOne && Out.Length > 0) o["out"] = Out;
                 // aria2 may have been started paused (Settings: don't resume at start) - new downloads start unless asked not to
-                o["pause"] = Paused ? "true" : "false";
+                o["pause"] = Paused || Scheduled ? "true" : "false";
                 if (Connections > 0) { o["split"] = Connections.ToString(); o["max-connection-per-server"] = Connections.ToString(); }
                 foreach (var kv in Options) o[kv.Key] = kv.Value;
                 return o;
@@ -402,9 +410,10 @@ namespace Dl
                         else gid = rpc.AddUri(new[] { item.Value }, o, pos);
                         double at = clock.Elapsed.TotalSeconds;
                         foreach (var g in gid.Split(',')) { sources[g] = item; addedWith[g] = opt; timing.GetOrAdd(g, x => new Timing()).AddedAt = at; }
+                        if (opt.Scheduled) Schedule.Add(gid.Split(','));
                         if (pos >= 0) pos++;
                         added++;
-                        Event(LogKind.Info, (opt.Paused ? "Added paused: " : "Added: ") + item.Name + (item.Kind == LinkKind.Uri && !item.IsMagnet ? "  (" + item.Where + ")" : ""));
+                        Event(LogKind.Info, (opt.Scheduled ? "Scheduled (" + Schedule.Describe() + "): " : opt.Paused ? "Added paused: " : "Added: ") + item.Name + (item.Kind == LinkKind.Uri && !item.IsMagnet ? "  (" + item.Where + ")" : ""));
                     }
                     catch (Exception ex) { Event(LogKind.Err, "Couldn't add " + item.Name + ": " + ex.Message); }
                 }

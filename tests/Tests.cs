@@ -43,6 +43,7 @@ static partial class Tests
         Run("aria2 model", ModelTests);
         Run("aria2 arguments", ArgumentTests);
         Run("rows", RowTests);
+        Run("schedule", ScheduleTests);
         Run("widget", WidgetLogicTests);
         Run("portable and finding aria2", PlaceTests);
         if (Environment.OSVersion.Platform == PlatformID.Win32NT)
@@ -328,6 +329,51 @@ static partial class Tests
         Check(f != null && f.Where == "chosen in Settings", "find aria2: a folder chosen in Settings works too");
         f = Aria2Locator.Find(Path.Combine(root, "gone.exe"), ex, data, new[] { pathDir });
         Check(f != null && f.Where == "next to dl.exe", "find aria2: a chosen file that's gone -> look elsewhere");
+    }
+
+    static void ScheduleTests()
+    {
+        var day = new DateTime(2026, 12, 22);
+        Check(Schedule.InWindow(day.AddHours(2), "01:00", "07:00") && !Schedule.InWindow(day.AddHours(8), "01:00", "07:00") && !Schedule.InWindow(day.AddHours(0.5), "01:00", "07:00"), "schedule: 01:00 to 07:00");
+        Check(Schedule.InWindow(day.AddHours(23.5), "22:00", "06:00") && Schedule.InWindow(day.AddHours(3), "22:00", "06:00") && !Schedule.InWindow(day.AddHours(12), "22:00", "06:00"), "schedule: across midnight");
+        Check(Schedule.InWindow(day.AddHours(5), "01:00", "") && !Schedule.InWindow(day.AddHours(14), "01:00", ""), "schedule: no pause time = run from the start time on");
+        Eq(day.AddDays(1).AddHours(1), Schedule.NextStart(day.AddHours(8.5), "01:00"), "schedule: next start is tomorrow night");
+        Eq(day.AddHours(23), Schedule.NextStart(day.AddHours(8.5), "23:00"), "schedule: next start later today");
+        Eq(48, Schedule.Times().Length, "schedule: every half hour");
+        Eq("01:00 to 07:00", Schedule.Describe("01:00", "07:00"), "schedule: described");
+        Eq("from 01:00 until done", Schedule.Describe("01:00", ""), "schedule: described without a pause");
+
+        Schedule.Clear();
+        Schedule.SetWindow("01:00", "07:00");
+        Schedule.Add(new[] { "s1" });
+        var resumed = new List<string>(); var paused = new List<string>(); var said = new List<string>();
+        Action<string> r = g => resumed.Add(g), p = g => paused.Add(g), l = t => said.Add(t);
+        var snap = new Snapshot { Ok = true };
+        var s1 = Http("s1", "paused", 100, 0, 0, "D:/big.iso"); snap.Waiting.Add(s1);
+        Schedule.Tick(snap, day.AddHours(20), true, r, p, l);
+        Check(resumed.Count == 0 && Schedule.Has("s1") && Schedule.Waiting(snap) == 1, "schedule: waits in the evening");
+        string right, info;
+        DownloadList.Describe(s1, out right, out info);
+        Check(right == "Scheduled" && info.StartsWith("Starts at 01:00, pauses at 07:00"), "row: scheduled  [" + info + "]");
+        Schedule.Tick(snap, day.AddHours(25), true, r, p, l);
+        Check(resumed.Contains("s1") && said.Any(t => t.Contains("starting 1 scheduled download")), "schedule: starts at 01:00");
+        snap.Waiting.Clear(); var s1a = Http("s1", "active", 100, 10, 5, "D:/big.iso"); snap.Active.Add(s1a);
+        Schedule.Tick(snap, day.AddHours(26), true, r, p, l);
+        Check(paused.Count == 0 && Schedule.Has("s1"), "schedule: keeps running in the night");
+        Schedule.Tick(snap, day.AddHours(31), true, r, p, l);
+        Check(paused.Contains("s1") && Schedule.Has("s1"), "schedule: pauses at 07:00, still scheduled for the next night");
+        Schedule.Tick(snap, day.AddHours(33), true, r, p, l);
+        Check(!Schedule.Has("s1"), "schedule: started by hand during the day = no longer scheduled");
+        Schedule.Add(new[] { "m1" });
+        snap = new Snapshot { Ok = true };
+        var m1 = Http("m1", "complete", 1, 1, 0, ""); m1.IsTorrent = true; m1.IsMetadata = true; m1.FollowedBy.Add("t1"); snap.Stopped.Add(m1);
+        var t1 = Http("t1", "paused", 100, 0, 0, "D:/linux.iso"); t1.IsTorrent = true; t1.Following = "m1"; snap.Waiting.Add(t1);
+        Schedule.Tick(snap, day.AddHours(34), true, r, p, l);
+        Check(Schedule.Has("t1") && !Schedule.Has("m1"), "schedule: a magnet's real download is scheduled too");
+        snap.Waiting.Clear();
+        Schedule.Tick(snap, day.AddHours(34.1), true, r, p, l);
+        Check(Schedule.Count == 0, "schedule: gone from the list = no longer scheduled");
+        Schedule.Clear();
     }
 
     static void RowTests()

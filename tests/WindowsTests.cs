@@ -310,6 +310,20 @@ static partial class Tests
                 Core.ClearFinished();
                 Thread.Sleep(800);
 
+                // scheduled: outside its time it waits paused; inside it, it downloads
+                int nowMin = DateTime.Now.Hour * 60 + DateTime.Now.Minute;
+                Schedule.SetWindow(Schedule.Hhmm(nowMin + 120), Schedule.Hhmm(nowMin + 180));
+                srv.Files["/files/night.bin"] = RandomBytes(300 * 1024, 7);
+                Core.Add(new[] { new LinkItem(LinkKind.Uri, srv.Url("/files/night.bin")) }, new Core.AddOptions { Scheduled = true });
+                Check(Until(() => Core.Last.Waiting.Any(x => x.IsPaused && Schedule.Has(x.Gid)), 10), "schedule: added paused, waiting for its time");
+                Thread.Sleep(2000);
+                Check(Core.Last.Waiting.Any(x => x.IsPaused && Schedule.Has(x.Gid)) && !File.Exists(Path.Combine(dir, "night.bin")), "schedule: doesn't start before its time");
+                Schedule.SetWindow(Schedule.Hhmm(nowMin - 1), Schedule.Hhmm(nowMin + 60));
+                Check(Until(() => File.Exists(Path.Combine(dir, "night.bin")) && Core.Last.Stopped.Any(x => x.IsComplete && x.Name == "night.bin"), 20), "schedule: starts once its time has come");
+                Check(Schedule.Count == 0, "schedule: finished downloads leave the schedule");
+                Check(Until(() => { int f4 = from; return Core.EventsFrom(ref f4).Any(e => e.Text.Contains("scheduled download")); }, 3), "schedule: the log says it started");
+                Schedule.Clear();
+
                 // a download that takes a few seconds: its row and its log line say how long it took and the average speed
                 Core.Add(new[] { new LinkItem(LinkKind.Uri, srv.Url("/slow/timed.bin")) }, new Core.AddOptions());
                 Check(Until(() => Core.Last.Stopped.Any(x => x.IsComplete && x.Name == "timed.bin"), 30), "core: timed download finished");
@@ -545,6 +559,7 @@ static partial class Tests
         sl.Dispose();
         var prompt = new SpeedPrompt("Download speed limit", 2560);
         Shot(prompt, "speed-prompt-" + suffix);
+        Shot(new ScheduleDialog("3 links and 1 magnet link"), "schedule-" + suffix);
         Shot(new ExistsDialog("ubuntu-24.04.1-desktop-amd64.iso", @"C:\Users\you\Downloads", 2), "exists-" + suffix);
         Settings.SetBool("Seed", true);
         Shot(new SettingsForm(), "settings-seeding-" + suffix);

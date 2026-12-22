@@ -22,6 +22,7 @@ It takes web and FTP links (http, https, ftp, sftp), **magnet links**, and **.to
 - **A real queue** - running downloads first, then the waiting ones in order; pause, resume, cancel, retry or reorder each one
 - **Stats when it's done** - every finished download says *Downloaded 2.11 GB in 43 s at 50.2 MB/s average*, and so does the whole queue
 - **Drop shelf** - drag links in, paste them, or catch every link you copy, then download them all at once
+- **Schedule for the night** - big downloads start at the time you choose (and pause in the morning if you like), so they don't take the connection while people use it
 - **Magnet links and torrents** in the same queue, seeding optional
 - **Floating progress widget** while you work in another app
 - **Portable mode** - run it from any folder with its settings next to `dl.exe`, or install it per user (no admin rights)
@@ -92,6 +93,9 @@ Then choose:
 | **Download to…** | choose the folder first |
 | **Add paused** | into the queue, paused - start them when you want |
 | **Download first** | ahead of everything waiting in the queue |
+| **Schedule…** | download at night: choose when they start (say 01:00) and, if you like, when they pause (say 07:00) - what isn't finished carries on the next night |
+
+Scheduled downloads wait in the queue as *Scheduled* (*Starts at 01:00, pauses at 07:00*). Closing the window leaves dl waiting in the background with its icon by the clock (click it for the downloads; right-click to start them now or quit), and the PC is kept from going to sleep until then (Settings > Keep the PC awake). Leave the PC on. Resuming a scheduled download by hand starts it now and takes it off the schedule. All scheduled downloads share one start and pause time.
 
 The x on a row takes a link off; **Clear** empties the shelf. **Keep on top** keeps it above the browser while you collect. What's on the shelf is kept when you close it.
 

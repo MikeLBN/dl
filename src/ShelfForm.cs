@@ -266,7 +266,8 @@ namespace Dl
             var pick = new OptionCard("Download to\u2026", "Choose the folder") { Height = 58, Margin = new Padding(0, 0, 6, 6), Font = Font };
             var later = new OptionCard("Add paused", "In the queue, start them later") { Height = 58, Margin = new Padding(0, 0, 6, 6), Font = Font };
             var first = new OptionCard("Download first", "Ahead of everything waiting") { Height = 58, Margin = new Padding(0, 0, 6, 6), Font = Font };
-            actions.Controls.Add(here); actions.Controls.Add(pick); actions.Controls.Add(later); actions.Controls.Add(first);
+            var night = new OptionCard("Schedule\u2026", "Download at night - " + Schedule.Describe()) { Height = 58, Margin = new Padding(0, 0, 6, 6), Font = Font };
+            actions.Controls.Add(here); actions.Controls.Add(pick); actions.Controls.Add(later); actions.Controls.Add(first); actions.Controls.Add(night);
             here.Click += (s, e) => Run(new Core.AddOptions());
             pick.Click += (s, e) =>
             {
@@ -275,6 +276,17 @@ namespace Dl
             };
             later.Click += (s, e) => Run(new Core.AddOptions { Paused = true });
             first.Click += (s, e) => Run(new Core.AddOptions { First = true });
+            night.Click += (s, e) =>
+            {
+                using (var d = new ScheduleDialog(Links.Describe(items)))
+                {
+                    d.StartPosition = FormStartPosition.CenterParent;
+                    if (TopMost) d.TopMost = true;
+                    if (d.ShowDialog(this) != DialogResult.OK) return;
+                    Schedule.SetWindow(d.StartAt, d.StopAt);
+                }
+                Run(new Core.AddOptions { Scheduled = true });
+            };
 
             // footer: keep on top and catching copied links on the left, the downloads and Settings on the right
             var toggles = new FlowLayoutPanel { Dock = DockStyle.Left, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty, Padding = new Padding(0, 4, 0, 0) };

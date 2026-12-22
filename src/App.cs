@@ -161,7 +161,40 @@ namespace Dl
             }
             f.Hide();
             if (front == f) front = null;
+            int waiting = Schedule.Waiting(s);
+            if (waiting > 0)
+            {
+                string when = "at " + Schedule.Start + (Schedule.NextStart(DateTime.Now, Schedule.Start).Date > DateTime.Today ? " tonight" : "");
+                Core.Event(LogKind.Info, "Waiting in the background: " + Fmt.Count(waiting, "scheduled download starts", "scheduled downloads start") + " " + when);
+                UpdateTray(s);
+                try { tray.ShowBalloonTip(5000, "dl is waiting", Fmt.Count(waiting, "download starts", "downloads start") + " " + when + ". Leave the PC on. Click here to see them.", ToolTipIcon.Info); } catch { }
+            }
             if (!KeepRunning(s)) Quit();
+        }
+
+        // ------------------------------------------------------------------ the icon by the clock while scheduled downloads wait
+        NotifyIcon tray;
+
+        void UpdateTray(Snapshot s)
+        {
+            int waiting = s.Ok ? Schedule.Waiting(s) : 0;
+            bool show = front == null && waiting > 0 && !Exiting;
+            if (!show) { if (tray != null && tray.Visible) tray.Visible = false; return; }
+            if (tray == null)
+            {
+                tray = new NotifyIcon { Icon = Theme.MakeIcon() };
+                var menu = new ContextMenuStrip();
+                menu.Items.Add("Open the downloads", null, (x, e) => ShowMain());
+                menu.Items.Add("Start them now", null, (x, e) => { Core.ResumeAll(); ShowMain(); });
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add("Quit dl", null, (x, e) => Quit());
+                tray.ContextMenuStrip = menu;
+                tray.MouseClick += (x, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
+                tray.BalloonTipClicked += (x, e) => ShowMain();
+            }
+            string text = "dl - " + Fmt.Count(waiting, "download starts", "downloads start") + " at " + Schedule.Start;
+            tray.Text = text.Length > 63 ? text.Substring(0, 63) : text;
+            if (!tray.Visible) tray.Visible = true;
         }
 
         /// <summary>"dl needs aria2" over the window in front; once aria2 is there, dl starts it.</summary>
@@ -199,7 +232,7 @@ namespace Dl
         bool KeepRunning(Snapshot s)
         {
             if (Core.StartError != null) return false;
-            return s.Running + s.Queued > 0 || (s.Seeding > 0 && Settings.GetBool("Seed", false));
+            return s.Running + s.Queued > 0 || (s.Seeding > 0 && Settings.GetBool("Seed", false)) || Schedule.Waiting(s) > 0;
         }
 
         public void Quit()
@@ -208,6 +241,7 @@ namespace Dl
             Exiting = true;
             timer.Stop();
             try { if (widget != null) { widget.Hide(); widget.Dispose(); } } catch { }
+            try { if (tray != null) { tray.Visible = false; tray.Dispose(); } } catch { }
             foreach (var f in new Form[] { main, shelf }) try { if (f != null && !f.IsDisposed) { f.Hide(); } } catch { }
             Core.Stop();
             ExitThread();
@@ -227,6 +261,7 @@ namespace Dl
                 // a file with the same name is already there (Settings: ask each time): one question at a time
                 if (modal == 0 && Core.AsksWaiting > 0) { AskExisting(); return; }
                 UpdateWidget(s);
+                UpdateTray(s);
                 // in the background with nothing left to do: quit
                 if (front == null && modal == 0 && everReady && clock.Elapsed.TotalSeconds > 5 && !KeepRunning(s) && Core.AsksWaiting == 0) Quit();
                 if (front == null && modal == 0 && Core.StartError != null && !Core.Missing) Quit();

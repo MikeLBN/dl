@@ -121,12 +121,19 @@ namespace Dl
                     else if (d.IsTorrent && d.Connections == 0) parts.Add("looking for peers");
                     else if (d.Done > 0 || d.Total > 0) parts.Add("waiting for data");
                     if (d.Connections > 0) parts.Add(d.IsTorrent ? Peers(d) : Fmt.Count(d.Connections, "connection", "connections"));
+                    if (Schedule.Has(d.Gid) && Schedule.Stop.Length > 0) parts.Add("pauses at " + Schedule.Stop);
                 }
             }
             else if (d.IsWaiting)
             {
                 right = "Waiting";
                 parts.Add(d.Position <= 0 ? "Next in line" : Ordinal(d.Position + 1) + " in line");
+                if (d.Total > 0) parts.Add(d.Done > 0 ? Util.Size(d.Done) + " of " + Util.Size(d.Total) : Util.Size(d.Total));
+            }
+            else if (d.IsPaused && Schedule.Has(d.Gid))
+            {
+                right = "Scheduled";
+                parts.Add("Starts at " + Schedule.Start + (Schedule.Stop.Length > 0 ? ", pauses at " + Schedule.Stop : ""));
                 if (d.Total > 0) parts.Add(d.Done > 0 ? Util.Size(d.Done) + " of " + Util.Size(d.Total) : Util.Size(d.Total));
             }
             else if (d.IsPaused)
@@ -193,7 +200,7 @@ namespace Dl
         {
             if (d.IsSkipped) return Core.IsAsking(d.Gid) ? Theme.Amber : Theme.Gray;
             if (d.IsError) return Theme.Red;
-            if (d.IsPaused) return Theme.Amber;
+            if (d.IsPaused) return Schedule.Has(d.Gid) ? Theme.AccentColor : Theme.Amber;
             if (d.IsComplete) return Theme.Green;
             if (d.IsSeeding) return Theme.SeedColor;
             if (d.IsRemoved) return Theme.Gray;

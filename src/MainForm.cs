@@ -319,7 +319,7 @@ namespace Dl
             int finished = s.Stopped.Count;
             clearLink.Visible = finished > 0;
 
-            int running = s.Running, queued = s.Queued, paused = s.PausedCount, failed = s.Stopped.Count(d => d.IsFailed), skipped = s.Stopped.Count(d => d.IsSkipped);
+            int running = s.Running, queued = s.Queued, paused = s.PausedCount, failed = s.Stopped.Count(d => d.IsFailed), skipped = s.Stopped.Count(d => d.IsSkipped), scheduled = Schedule.Waiting(s);
             bool busy = running + queued > 0;
             long done, total; int unknown;
             Core.Progress(s, out done, out total, out unknown);
@@ -332,12 +332,14 @@ namespace Dl
             var parts = new List<string>();
             if (running > 0) parts.Add(running + " downloading");
             if (queued > 0) parts.Add(queued + " waiting");
-            if (paused > 0) parts.Add(paused + " paused");
+            if (paused - scheduled > 0) parts.Add((paused - scheduled) + " paused");
+            if (scheduled > 0) parts.Add(scheduled + " scheduled");
             if (s.Seeding > 0) parts.Add(s.Seeding + " seeding");
             listTitle.Text = rows.Count == 0 ? "Queue" : "Queue" + Util.Dot + (parts.Count > 0 ? string.Join(", ", parts) : Fmt.Count(finished, "finished", "finished"));
 
             string phase; Color col = Theme.Text;
             if (busy) phase = running > 0 ? "Downloading" : "Waiting to start";
+            else if (paused > 0 && scheduled == paused) { phase = "Scheduled - " + Fmt.Count(scheduled, "download starts", "downloads start") + " at " + Schedule.Start; col = Theme.AccentColor; }
             else if (paused > 0) { phase = "Paused"; col = Theme.Amber; }
             else if (rows.Count == 0) phase = "Nothing to download";
             else if (failed > 0) { phase = Fmt.Count(failed, "download failed", "downloads failed"); col = Theme.Red; }
@@ -356,7 +358,7 @@ namespace Dl
             }
 
             bar.Value = busy || paused > 0 ? pct : (total > 0 ? pct : 0);
-            bar.SetState(paused > 0 && !busy ? BarState.Paused : !busy && failed > 0 ? BarState.Error : BarState.Normal);
+            bar.SetState(paused > 0 && !busy && scheduled < paused ? BarState.Paused : !busy && failed > 0 ? BarState.Error : BarState.Normal);
             bar.SetColor(!busy && rows.Count > 0 && failed == 0 && paused == 0 ? Theme.Green : Theme.AccentColor);
             pctLbl.Text = total > 0 && (busy || paused > 0) ? Math.Floor(pct).ToString("N0") + "%" : !busy && rows.Count > 0 && paused == 0 && total > 0 ? "100%" : "";
 
@@ -383,9 +385,9 @@ namespace Dl
             speedLbl.Text = busy ? Util.Size(s.Speed) + "/s" : s.UpSpeed > 0 ? "\u2191 " + Util.Size(s.UpSpeed) + "/s" : avg;
 
             pauseBtn.Enabled = busy || paused > 0;
-            pauseBtn.Text = !busy && paused > 0 ? "Resume all" : "Pause all";
+            pauseBtn.Text = !busy && paused > 0 ? (scheduled == paused ? "Start now" : "Resume all") : "Pause all";
 
-            Text = busy ? string.Format("{0:N0}% - dl{1}", Math.Floor(pct), queued > 0 ? " (" + queued + " waiting)" : "") : paused > 0 ? "Paused - dl" : "dl - Downloads";
+            Text = busy ? string.Format("{0:N0}% - dl{1}", Math.Floor(pct), queued > 0 ? " (" + queued + " waiting)" : "") : paused > 0 ? (scheduled == paused ? "Scheduled " + Schedule.Start + " - dl" : "Paused - dl") : "dl - Downloads";
             if (busy) { taskbar.State(Handle, total > 0 ? TaskbarState.Normal : TaskbarState.Indeterminate); taskbar.Value(Handle, pct); }
             else if (paused > 0) { taskbar.State(Handle, TaskbarState.Paused); taskbar.Value(Handle, pct); }
             else taskbar.State(Handle, TaskbarState.None);

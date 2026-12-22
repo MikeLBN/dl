@@ -162,4 +162,44 @@ namespace Dl
 
         protected override void OnFit(int w) { foreach (Control c in List.Controls) if (c is OptionCard) c.Width = w; }
     }
+
+    /// <summary>When scheduled downloads run: start at a time, and pause at a time (or let them finish).</summary>
+    public class ScheduleDialog : CardsForm
+    {
+        readonly FluentDropdown startBox, stopBox;
+        readonly string[] times = Schedule.Times();
+        public string StartAt { get { return times[startBox.SelectedIndex]; } }
+        public string StopAt { get { return stopBox.SelectedIndex == 0 ? "" : times[stopBox.SelectedIndex - 1]; } }
+
+        public ScheduleDialog(string what) : base("dl - Schedule", new Size(580, 470))
+        {
+            SuspendLayout();
+            ShowInTaskbar = false;
+            Title("Schedule " + what);
+            Note("They wait in the queue, paused, and download at the time you choose - at night, when nobody needs the connection.");
+            int si = Array.IndexOf(times, Schedule.Start), ei = Array.IndexOf(times, Schedule.Stop);
+            startBox = Drop(times, si < 0 ? 2 : si);
+            List.Controls.Add(new SettingCard("Start at", "Every day at this time, until they're all downloaded", startBox));
+            var stops = new List<string> { "Don't pause - let them finish" };
+            stops.AddRange(times);
+            stopBox = Drop(stops.ToArray(), Schedule.Stop.Length == 0 ? 0 : ei < 0 ? 15 : ei + 1);
+            List.Controls.Add(new SettingCard("Pause at", "What isn't finished by then pauses and carries on the next night", stopBox));
+            Note("Leave the PC on. dl waits in the background (its icon is by the clock) and keeps the PC from going to sleep until then - Settings > Keep the PC awake. "
+                 + "Already scheduled downloads use the new times too.");
+            var ok = AddButton("Schedule", true);
+            var cancel = AddButton("Cancel", false);
+            AcceptButton = ok; CancelButton = cancel;
+            ok.Click += (s, e) => { DialogResult = DialogResult.OK; Close(); };
+            cancel.Click += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
+            ResumeLayout(false);
+            FitWidths();
+        }
+
+        FluentDropdown Drop(string[] items, int index)
+        {
+            var d = new FluentDropdown(items, index) { Font = Font };
+            d.Size = new Size(Math.Max(120, d.GetPreferredSize(Size.Empty).Width), d.GetPreferredSize(Size.Empty).Height);
+            return d;
+        }
+    }
 }
