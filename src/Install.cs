@@ -39,8 +39,10 @@ namespace Dl
         public const string AppsKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\dl";
         public const string DlKey = @"Software\dl";
 
-        /// <summary>The files that make up dl: dl.exe, aria2c.exe and their licenses.</summary>
-        public static readonly string[] Files = { "dl.exe", "aria2c.exe", "README.md", "LICENSE", "aria2-COPYING.txt", "aria2-LICENSE.OpenSSL.txt", "aria2-AUTHORS.txt" };
+        /// <summary>The files that make up dl (aria2c.exe only when it was put next to dl.exe).</summary>
+        public static readonly string[] Files = { "dl.exe", "aria2c.exe", "README.md", "LICENSE" };
+        /// <summary>Files of older versions (v1.0.0 came with aria2), removed on uninstall.</summary>
+        static readonly string[] OldFiles = { "aria2-COPYING.txt", "aria2-LICENSE.OpenSSL.txt", "aria2-AUTHORS.txt" };
 
         public static string DefaultDir
         {
@@ -108,7 +110,6 @@ namespace Dl
             if (!SameDir(sourceDir, destDir))
             {
                 if (!File.Exists(Path.Combine(sourceDir, "dl.exe"))) throw new Exception("dl.exe was not found in " + sourceDir);
-                if (!File.Exists(Path.Combine(sourceDir, "aria2c.exe"))) throw new Exception("aria2c.exe was not found in " + sourceDir + ". It comes in dl.zip next to dl.exe - unzip everything.");
                 foreach (var name in Files)
                 {
                     string src = Path.Combine(sourceDir, name);
@@ -118,7 +119,14 @@ namespace Dl
                     if (File.Exists(dst)) File.Move(dst, dst + ".old-" + DateTime.Now.Ticks);
                     File.Copy(src, dst);
                 }
-                log.Add("Copied dl and aria2 to " + destDir);
+                // aria2 that dl downloaded next to this dl.exe comes along
+                string a2 = Path.Combine(sourceDir, "aria2"), a2dest = Path.Combine(destDir, "aria2");
+                if (File.Exists(Path.Combine(a2, Aria2Locator.Marker)) && !File.Exists(Path.Combine(a2dest, Aria2Locator.Exe)))
+                {
+                    Directory.CreateDirectory(a2dest);
+                    foreach (var f in Directory.GetFiles(a2)) File.Copy(f, Path.Combine(a2dest, Path.GetFileName(f)), true);
+                }
+                log.Add("Copied dl to " + destDir);
             }
             using (var k = Registry.CurrentUser.CreateSubKey(DlKey)) k.SetValue("InstallDir", destDir);
             Apply(destDir, c, log);
@@ -209,16 +217,19 @@ namespace Dl
             {
                 try { using (var k = Registry.CurrentUser.OpenSubKey(DlKey, true)) if (k != null) k.DeleteValue("InstallDir", false); } catch { }
             }
-            if (deleteFilesAfterExit) { DeleteFilesAfterExit(dir); log.Add("dl's files in " + dir + " are deleted once this window closes"); }
+            if (deleteFilesAfterExit) { DeleteFilesAfterExit(dir); log.Add("dl's files in " + dir + " are deleted once this window closes (with the aria2 that dl downloaded there)"); }
         }
 
         /// <summary>A hidden cmd.exe waits until this dl.exe has ended, deletes dl's own files and then the folder if it's empty.
         /// Only dl's files are deleted, so a folder like C:\Tools keeps everything else in it.</summary>
         static void DeleteFilesAfterExit(string dir)
         {
-            var names = Files.Select(n => "\"" + Path.Combine(dir, n) + "\"").ToList();
+            var names = Files.Concat(OldFiles).Select(n => "\"" + Path.Combine(dir, n) + "\"").ToList();
             names.Add("\"" + Path.Combine(dir, "*.old-*") + "\"");
             string del = "del /f /q " + string.Join(" ", names) + " 2>nul";
+            // the aria2 folder only when dl made it (it holds the marker file)
+            string a2 = Path.Combine(dir, "aria2");
+            if (File.Exists(Path.Combine(a2, Aria2Locator.Marker))) del += " & rd /s /q \"" + a2 + "\" 2>nul";
             string cmd = "for /l %i in (1,1,30) do @(ping -n 2 127.0.0.1 >nul & " + del + " & if not exist \"" + Path.Combine(dir, "dl.exe") + "\" (rd \"" + dir + "\" 2>nul & exit /b 0))";
             try
             {

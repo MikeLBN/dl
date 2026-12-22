@@ -43,6 +43,7 @@ static partial class Tests
         Run("aria2 arguments", ArgumentTests);
         Run("rows", RowTests);
         Run("widget", WidgetLogicTests);
+        Run("portable and finding aria2", PlaceTests);
         if (Environment.OSVersion.Platform == PlatformID.Win32NT)
         {
             Run("aria2 downloads", Aria2Tests);
@@ -237,6 +238,56 @@ static partial class Tests
         var ao = opt.Aria2(true);
         Check(ao["dir"] == "E:\\X" && ao["out"] == "n.iso" && ao["split"] == "3" && ao["pause"] == "true" && ao["referer"] == "https://e.com/", "add: options for one download");
         Check(!opt.Aria2(false).ContainsKey("out"), "add: no file name for several downloads");
+    }
+
+    static string Touch(string path) { Directory.CreateDirectory(Path.GetDirectoryName(path)); File.WriteAllText(path, "x"); return path; }
+
+    static void PlaceTests()
+    {
+        string root = Path.Combine(dataDir, "place");
+        string exe = Path.Combine(root, "usb", "dl"), local = Path.Combine(root, "local");
+        Directory.CreateDirectory(exe);
+        var p = AppPaths.Resolve(exe, null, local);
+        Check(!p.Portable && p.Data == Path.Combine(local, "dl") && p.SettingsFile == Path.Combine(local, "dl", "settings.ini"), "place: user profile without dl.ini");
+        Directory.CreateDirectory(Path.Combine(local, "dl"));
+        File.WriteAllText(Path.Combine(local, "dl", "settings.ini"), "MaxDownloads=5\r\n");
+        File.WriteAllText(Path.Combine(local, "dl", "session.txt"), "https://e.com/a\n");
+        PortableMode.Enable(exe, Path.Combine(local, "dl"));
+        p = AppPaths.Resolve(exe, null, local);
+        Check(p.Portable && p.SettingsFile == Path.Combine(exe, "dl.ini") && p.Data == Path.Combine(exe, "dl-data"), "portable: dl.ini next to dl.exe, data in dl-data");
+        Check(File.ReadAllText(Path.Combine(exe, "dl.ini")).Contains("MaxDownloads=5") && File.Exists(Path.Combine(exe, "dl-data", "session.txt")), "portable: settings and queue moved in");
+        Check(AppPaths.Resolve(exe, "T:\\tests", local).Data == "T:\\tests", "place: DL_DATA wins");
+        File.AppendAllText(Path.Combine(exe, "dl.ini"), "Theme=dark\r\n");
+        PortableMode.Disable(exe, Path.Combine(local, "dl"));
+        Check(!AppPaths.Resolve(exe, null, local).Portable && !Directory.Exists(Path.Combine(exe, "dl-data")), "portable off: dl.ini and dl-data gone");
+        Check(File.ReadAllText(Path.Combine(local, "dl", "settings.ini")).Contains("Theme=dark"), "portable off: settings changed while portable go back to the profile");
+        string fresh = Path.Combine(root, "fresh");
+        Directory.CreateDirectory(fresh);
+        PortableMode.Enable(fresh, null);
+        Check(File.Exists(Path.Combine(fresh, "dl.ini")) && File.ReadAllText(Path.Combine(fresh, "dl.ini")).Length == 0, "portable from Setup: starts with empty settings");
+        Check(AppPaths.CanWrite(fresh) == null, "portable: write check");
+        Check(Inbox.Hash("c:\\a") != Inbox.Hash("c:\\b") && Inbox.Hash("x") == Inbox.Hash("x"), "one dl per data folder: different folders, different names");
+
+        // finding aria2c.exe: Settings, next to dl.exe, dl's own aria2 folders, PATH - in that order
+        string ex = Path.Combine(root, "exe"), data = Path.Combine(root, "data"), pathDir = Path.Combine(root, "bin"), own = Path.Combine(root, "own", "aria2c.exe");
+        Directory.CreateDirectory(ex);
+        Check(Aria2Locator.Find("", ex, data, new[] { pathDir }) == null, "find aria2: nothing anywhere -> null");
+        Touch(Path.Combine(pathDir, "aria2c.exe"));
+        var f = Aria2Locator.Find("", ex, data, new[] { Path.Combine(root, "nope"), pathDir });
+        Check(f != null && f.Where == "on PATH", "find aria2: on PATH");
+        Touch(Path.Combine(data, "aria2", "aria2c.exe")); Touch(Path.Combine(data, "aria2", Aria2Locator.Marker));
+        f = Aria2Locator.Find("", ex, data, new[] { pathDir });
+        Check(f != null && f.Where == "downloaded by dl", "find aria2: the one dl downloaded comes before PATH");
+        Touch(Path.Combine(ex, "aria2c.exe"));
+        f = Aria2Locator.Find("", ex, data, new[] { pathDir });
+        Check(f != null && f.Where == "next to dl.exe" && f.Path == Path.Combine(ex, "aria2c.exe"), "find aria2: next to dl.exe first");
+        Touch(own);
+        f = Aria2Locator.Find(own, ex, data, new[] { pathDir });
+        Check(f != null && f.Where == "chosen in Settings", "find aria2: the one chosen in Settings wins");
+        f = Aria2Locator.Find(Path.GetDirectoryName(own), ex, data, new[] { pathDir });
+        Check(f != null && f.Where == "chosen in Settings", "find aria2: a folder chosen in Settings works too");
+        f = Aria2Locator.Find(Path.Combine(root, "gone.exe"), ex, data, new[] { pathDir });
+        Check(f != null && f.Where == "next to dl.exe", "find aria2: a chosen file that's gone -> look elsewhere");
     }
 
     static void RowTests()

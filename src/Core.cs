@@ -15,6 +15,7 @@ namespace Dl
     {
         public static Aria2Daemon Daemon;
         public static volatile string StartError;          // aria2 couldn't be started - the window says why
+        public static volatile bool Missing;               // ... because there's no aria2c.exe (dl offers to get one)
         public static volatile bool Ready;
         static volatile Snapshot last = new Snapshot();
         public static Snapshot Last { get { return last; } }
@@ -44,21 +45,46 @@ namespace Dl
             worker.Start();
             poller = new Thread(PollLoop) { IsBackground = true, Name = "dl aria2 status" };
             poller.Start();
+            Post(StartDaemon);
+        }
+
+        static void StartDaemon()
+        {
+            try
+            {
+                var d = new Aria2Daemon();
+                d.Start(DaemonOptions.FromSettings());
+                Daemon = d;
+                StartError = null; Missing = false;
+                Ready = true;
+                Log.Write("info", "aria2 " + d.Version + " started: " + d.UsedExe);
+            }
+            catch (Aria2MissingException ex)
+            {
+                Missing = true;
+                StartError = ex.Message;
+                Event(LogKind.Warn, "dl needs aria2: " + ex.Message);
+            }
+            catch (Exception ex)
+            {
+                StartError = ex.Message;
+                Event(LogKind.Err, "aria2 couldn't be started: " + ex.Message);
+            }
+        }
+
+        /// <summary>Stops aria2 (its queue is saved) and starts it again - after aria2 was set up, or its path or extra
+        /// options changed. Running downloads pause for a moment and continue.</summary>
+        public static void RestartDaemon()
+        {
             Post(() =>
             {
-                try
-                {
-                    var d = new Aria2Daemon();
-                    d.Start(DaemonOptions.FromSettings());
-                    Daemon = d;
-                    Ready = true;
-                    Log.Write("info", "aria2 " + d.Version + " started (" + Aria2Daemon.ExePath + ")");
-                }
-                catch (Exception ex)
-                {
-                    StartError = ex.Message;
-                    Event(LogKind.Err, "aria2 couldn't be started: " + ex.Message);
-                }
+                Ready = false;
+                var old = Daemon;
+                Daemon = null;
+                if (old != null) old.Stop();
+                StartError = null; Missing = false;
+                StartDaemon();
+                if (Ready) Event(LogKind.Info, "aria2 " + Daemon.Version + " running: " + Daemon.UsedExe);
             });
         }
 

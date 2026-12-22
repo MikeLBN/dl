@@ -7,28 +7,115 @@ using System.Text;
 
 namespace Dl
 {
+    /// <summary>Where dl keeps its settings, logs, shelf and aria2's saved queue.</summary>
+    public class DataPlace
+    {
+        public string Data, SettingsFile;
+        public bool Portable;
+    }
+
     public static class AppPaths
     {
+        /// <summary>Portable mode: this file next to dl.exe holds the settings, and dl-data next to it the rest.</summary>
+        public const string PortableIni = "dl.ini", PortableData = "dl-data";
+        static DataPlace place;
+
+        /// <summary>DL_DATA (the tests) wins; else portable when dl.ini is next to dl.exe; else %LOCALAPPDATA%\dl.</summary>
+        public static DataPlace Resolve(string exeDir, string env, string localAppData)
+        {
+            if (!string.IsNullOrEmpty(env)) return new DataPlace { Data = env, SettingsFile = Path.Combine(env, "settings.ini") };
+            if (!string.IsNullOrEmpty(exeDir) && File.Exists(Path.Combine(exeDir, PortableIni)))
+                return new DataPlace { Portable = true, Data = Path.Combine(exeDir, PortableData), SettingsFile = Path.Combine(exeDir, PortableIni) };
+            string d = Path.Combine(localAppData, "dl");
+            return new DataPlace { Data = d, SettingsFile = Path.Combine(d, "settings.ini") };
+        }
+
+        /// <summary>Decided once per start: switching portable mode on or off takes effect when dl starts again.</summary>
+        static DataPlace Current
+        {
+            get
+            {
+                if (place == null) place = Resolve(ExeDir, Environment.GetEnvironmentVariable("DL_DATA"), Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+                return place;
+            }
+        }
+
+        public static bool Portable { get { return Current.Portable; } }
+        public static string SettingsFile { get { try { Directory.CreateDirectory(Path.GetDirectoryName(Current.SettingsFile)); } catch { } return Current.SettingsFile; } }
+
         public static string Data
         {
             get
             {
-                // DL_DATA lets the tests use a folder of their own
-                string d = Environment.GetEnvironmentVariable("DL_DATA");
-                if (string.IsNullOrEmpty(d)) d = DefaultData;
+                string d = Current.Data;
                 try { Directory.CreateDirectory(d); } catch { }
                 return d;
             }
         }
         public static string DefaultData { get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "dl"); } }
         public static string ExeDir { get { return Path.GetDirectoryName(typeof(AppPaths).Assembly.Location); } }
+
+        /// <summary>null if dl can write into the folder, else why not.</summary>
+        public static string CanWrite(string dir)
+        {
+            try
+            {
+                Directory.CreateDirectory(dir);
+                string t = Path.Combine(dir, ".dl-write-test-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+                File.WriteAllText(t, "x");
+                File.Delete(t);
+                return null;
+            }
+            catch (Exception ex) { return ex.Message; }
+        }
     }
 
-    /// <summary>Tiny key=value settings file (%LOCALAPPDATA%\dl\settings.ini).</summary>
+    /// <summary>Portable mode on and off: the settings, the shelf and aria2's saved queue move between dl's own folder
+    /// (dl.ini and dl-data next to dl.exe) and %LOCALAPPDATA%\dl.</summary>
+    public static class PortableMode
+    {
+        static readonly string[] Carried = { "shelf.txt", "session.txt" };
+
+        /// <summary>Makes the dl in <paramref name="exeDir"/> portable. With <paramref name="fromData"/> its settings and queue come along.</summary>
+        public static void Enable(string exeDir, string fromData)
+        {
+            string ini = Path.Combine(exeDir, AppPaths.PortableIni), data = Path.Combine(exeDir, AppPaths.PortableData);
+            Directory.CreateDirectory(data);
+            if (!File.Exists(ini))
+            {
+                string s = fromData != null ? Path.Combine(fromData, "settings.ini") : null;
+                if (s != null && File.Exists(s)) File.Copy(s, ini);
+                else File.WriteAllText(ini, "", new UTF8Encoding(false));
+            }
+            if (fromData != null)
+                foreach (var f in Carried)
+                {
+                    string src = Path.Combine(fromData, f), dst = Path.Combine(data, f);
+                    if (File.Exists(src)) File.Copy(src, dst, true);
+                }
+        }
+
+        /// <summary>Ends portable mode: settings and queue go to <paramref name="toData"/>; dl.ini and dl-data are removed.</summary>
+        public static void Disable(string exeDir, string toData)
+        {
+            string ini = Path.Combine(exeDir, AppPaths.PortableIni), data = Path.Combine(exeDir, AppPaths.PortableData);
+            Directory.CreateDirectory(toData);
+            if (File.Exists(ini)) File.Copy(ini, Path.Combine(toData, "settings.ini"), true);
+            foreach (var f in Carried)
+            {
+                string src = Path.Combine(data, f);
+                if (File.Exists(src)) File.Copy(src, Path.Combine(toData, f), true);
+            }
+            File.Delete(ini);
+            try { if (Directory.Exists(data)) Directory.Delete(data, true); } catch { }
+        }
+    }
+
+    /// <summary>Tiny key=value settings file (%LOCALAPPDATA%\dl\settings.ini, or dl.ini next to dl.exe when portable).</summary>
     public static class Settings
     {
         static readonly object Gate = new object();
-        static string FilePath { get { return Path.Combine(AppPaths.Data, "settings.ini"); } }
+        static string FilePath { get { return AppPaths.SettingsFile; } }
 
         static Dictionary<string, string> Load()
         {

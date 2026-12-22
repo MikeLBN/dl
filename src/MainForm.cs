@@ -31,7 +31,7 @@ namespace Dl
 
         Snapshot shown;
         int eventIndex, batchShown = -1;
-        bool wasBusy, frozen;
+        bool wasBusy, frozen, missingShown;
         double closeAt = -1;
         readonly Stopwatch clock = Stopwatch.StartNew();
 
@@ -153,7 +153,7 @@ namespace Dl
                 Core.SetLimit(kb);
             };
             limitBox.Size = new Size(Math.Max(160, limitBox.GetPreferredSize(Size.Empty).Width), limitBox.GetPreferredSize(Size.Empty).Height);
-            addBtn.Click += (s, e) => DlContext.Current.ShowShelf(null);
+            addBtn.Click += (s, e) => { if (Core.Missing) DlContext.Current.SetUpAria2(); else DlContext.Current.ShowShelf(null); };
             pauseBtn.Click += (s, e) =>
             {
                 var snap = Core.Last;
@@ -290,6 +290,7 @@ namespace Dl
                 var s = Core.Last;
                 if (Core.StartError != null) { ShowStartError(); return; }
                 if (!s.Ok) { if (s.Error.Length > 0) { phaseLbl.Text = "aria2 isn't answering"; phaseLbl.ForeColor = Theme.Red; statusLbl.Text = s.Error; } return; }
+                if (missingShown) { missingShown = false; addBtn.Text = "Add links\u2026"; pauseBtn.Enabled = true; }
                 bool fresh = !ReferenceEquals(s, shown);
                 shown = s;
                 Show(s, fresh);
@@ -299,9 +300,11 @@ namespace Dl
 
         void ShowStartError()
         {
-            titleLbl.Text = "aria2 couldn't start";
-            subLbl.Text = Aria2Daemon.ExePath;
-            phaseLbl.Text = "Downloads can't run"; phaseLbl.ForeColor = Theme.Red;
+            missingShown = true;
+            titleLbl.Text = Core.Missing ? "dl needs aria2" : "aria2 couldn't start";
+            subLbl.Text = Core.Missing ? "Set up aria2 gets it from GitHub, or lets you choose an aria2c.exe you have" : Aria2Daemon.ExePath;
+            addBtn.Text = "Set up aria2\u2026";
+            phaseLbl.Text = Core.Missing ? "aria2 isn't set up yet" : "Downloads can't run"; phaseLbl.ForeColor = Core.Missing ? Theme.Amber : Theme.Red;
             statusLbl.Text = (Core.StartError ?? "").Replace("\r\n", " ");
             tip.SetToolTip(statusLbl, Core.StartError);
             bar.SetState(BarState.Error);

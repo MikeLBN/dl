@@ -10,35 +10,11 @@ on:
 permissions:
   contents: write
 
-env:
-  ARIA2_VERSION: '1.37.0'
-  ARIA2_ZIP: 'aria2-1.37.0-win-64bit-build1.zip'
-  ARIA2_ZIP_SHA256: '67d015301eef0b612191212d564c5bb0a14b5b9c4796b76454276a4d28d9b288'
-  ARIA2_SRC: 'aria2-1.37.0.tar.xz'
-  ARIA2_SRC_SHA256: '60a420ad7085eb616cb6e2bdf0a7206d68ff3d37fb5a956dc44242eb2f79b66b'
-
 jobs:
   build:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Get aria2 (official Windows build, checksum checked) and its source
-        shell: pwsh
-        run: |
-          $base = "https://github.com/aria2/aria2/releases/download/release-$env:ARIA2_VERSION"
-          Invoke-WebRequest "$base/$env:ARIA2_ZIP" -OutFile aria2.zip
-          Invoke-WebRequest "$base/$env:ARIA2_SRC" -OutFile $env:ARIA2_SRC
-          if ((Get-FileHash aria2.zip -Algorithm SHA256).Hash -ne $env:ARIA2_ZIP_SHA256) { throw "aria2 zip checksum mismatch" }
-          if ((Get-FileHash $env:ARIA2_SRC -Algorithm SHA256).Hash -ne $env:ARIA2_SRC_SHA256) { throw "aria2 source checksum mismatch" }
-          Expand-Archive aria2.zip -DestinationPath aria2-x
-          $d = Get-ChildItem aria2-x -Directory | Select-Object -First 1
-          New-Item -ItemType Directory -Force aria2 | Out-Null
-          Copy-Item "$($d.FullName)\aria2c.exe" aria2\
-          Copy-Item "$($d.FullName)\COPYING" aria2\aria2-COPYING.txt
-          Copy-Item "$($d.FullName)\LICENSE.OpenSSL" aria2\aria2-LICENSE.OpenSSL.txt
-          Copy-Item "$($d.FullName)\AUTHORS" aria2\aria2-AUTHORS.txt
-          & aria2\aria2c.exe --version | Select-Object -First 1
 
       - name: Work out the version (VERSION file = major.minor, patch = next unused number)
         id: ver
@@ -62,7 +38,7 @@ jobs:
         shell: cmd
         run: build.bat
 
-      - name: Run the tests (real aria2 downloads, install / uninstall, windows)
+      - name: Run the tests (gets aria2 from GitHub like dl does, real downloads, install / uninstall, windows)
         shell: cmd
         run: build\Tests.exe
 
@@ -93,7 +69,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force pkg | Out-Null
-          Copy-Item build\dl.exe, aria2\aria2c.exe, README.md, LICENSE, aria2\aria2-COPYING.txt, aria2\aria2-LICENSE.OpenSSL.txt, aria2\aria2-AUTHORS.txt pkg\
+          Copy-Item build\dl.exe, README.md, LICENSE pkg\
           Compress-Archive -Path pkg\* -DestinationPath dl.zip -Force
 
       - uses: actions/upload-artifact@v4
@@ -109,6 +85,5 @@ jobs:
         run: |
           $tag = "v${{ steps.ver.outputs.version }}"
           $sha = "${{ github.sha }}".Substring(0, 7)
-          Copy-Item $env:ARIA2_SRC "aria2-$env:ARIA2_VERSION-source.tar.xz"
-          $notes = "dl $tag, built from commit $sha, with aria2 $env:ARIA2_VERSION.`n`nUnzip **dl.zip** and double-click **dl.exe** to open Setup. Already installed? Run ``dl -update`` or use *Check for updates* in Settings.`n`naria2's source code (GPL) for the included aria2c.exe is attached as aria2-$env:ARIA2_VERSION-source.tar.xz."
-          gh release create $tag dl.zip "aria2-$env:ARIA2_VERSION-source.tar.xz" --title "dl $tag" --notes $notes --target "${{ github.sha }}" --latest
+          $notes = "dl $tag, built from commit $sha.`n`nUnzip **dl.zip** and double-click **dl.exe**: Setup installs it, or choose *Use dl portable, from this folder*. aria2 isn't included: dl uses aria2c.exe from PATH or next to dl.exe, or offers to download it from aria2's GitHub releases. Already installed? Run ``dl -update`` or use *Check for updates* in Settings."
+          gh release create $tag dl.zip --title "dl $tag" --notes $notes --target "${{ github.sha }}" --latest

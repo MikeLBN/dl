@@ -383,7 +383,7 @@ namespace Dl
         }
     }
 
-    /// <summary>The aria2c.exe dl runs. It ends by itself if dl.exe ends (--stop-with-process).</summary>
+    /// <summary>The aria2c.exe dl runs (found by Aria2Locator). It ends by itself if dl.exe ends (--stop-with-process).</summary>
     public class Aria2Daemon
     {
         public Process Proc;
@@ -391,15 +391,10 @@ namespace Dl
         public int Port;
         public string Secret, Version = "";
 
-        public static string ExePath
-        {
-            get
-            {
-                string own = Settings.Get("Aria2Path", "");
-                if (own.Length > 0) { own = Environment.ExpandEnvironmentVariables(own.Trim('"')); if (File.Exists(own)) return own; }
-                return Path.Combine(AppPaths.ExeDir, "aria2c.exe");
-            }
-        }
+        /// <summary>The aria2c.exe dl would use now, or null (see Aria2Locator).</summary>
+        public static Aria2Found Found { get { return Aria2Locator.Find(); } }
+        public static string ExePath { get { var f = Found; return f != null ? f.Path : ""; } }
+        public string UsedExe = "";
 
         public static string SessionFile { get { return Path.Combine(AppPaths.Data, "session.txt"); } }
         public static string LogFile { get { return Path.Combine(AppPaths.Data, "aria2.log"); } }
@@ -451,8 +446,10 @@ namespace Dl
         /// <summary>Starts aria2c.exe and waits until it answers. Throws with a plain reason if it can't.</summary>
         public void Start(DaemonOptions o)
         {
-            string exe = ExePath;
-            if (!File.Exists(exe)) throw new Exception("aria2c.exe was not found. It belongs next to dl.exe:\r\n" + exe);
+            var found = Found;
+            if (found == null) throw new Aria2MissingException();
+            string exe = found.Path;
+            UsedExe = found.ToString();
             try { var fi = new FileInfo(LogFile); if (fi.Exists && fi.Length > 4 * 1024 * 1024) fi.Delete(); } catch { }
             try { Directory.CreateDirectory(o.Dir); } catch { }
             bool hasSession = false;

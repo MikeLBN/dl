@@ -36,8 +36,8 @@ namespace Dl
                     return 0;
             }
 
-            // dl.exe on its own from a folder it isn't installed in (the unzipped download): Setup
-            if (parsed.NoArgs && !Installer.RunningInstalled) { Application.Run(new SetupForm()); return 0; }
+            // dl.exe on its own from a folder it isn't installed in (the unzipped download), and not portable there: Setup
+            if (parsed.NoArgs && !Installer.RunningInstalled && !AppPaths.Portable) { Application.Run(new SetupForm()); return 0; }
 
             var r = parsed.Request;
             if (r.Pick)

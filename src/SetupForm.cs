@@ -18,6 +18,26 @@ namespace Dl
         readonly FluentTextBox folder;
         readonly ToggleSwitch startMenu, apps, path, magnet, files;
         readonly FluentButton go;
+        OptionCard portableCard;
+
+        protected override void OnFit(int w) { if (portableCard != null) portableCard.Width = w; }
+
+        /// <summary>Portable: dl.ini next to dl.exe, nothing added to Windows. dl starts from here with the shelf.</summary>
+        void GoPortable()
+        {
+            string dir = AppPaths.ExeDir;
+            string why = AppPaths.CanWrite(dir);
+            if (why != null)
+            {
+                MessageBox.Show(this, "dl can't write in this folder, so it can't be portable here:\r\n" + dir + "\r\n\r\n" + why + "\r\n\r\nMove dl.exe to a folder you can write to (a USB stick, D:\\Tools...) and start it again.", "dl - Setup", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            try { PortableMode.Enable(dir, null); }
+            catch (Exception ex) { MessageBox.Show(this, "Couldn't set up portable mode:\r\n\r\n" + ex.Message, "dl - Setup", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
+            try { Process.Start(new ProcessStartInfo(Path.Combine(dir, "dl.exe"), "-shelf") { UseShellExecute = false, WorkingDirectory = dir }); } catch { }
+            DialogResult = DialogResult.OK;
+            Close();
+        }
 
         public SetupForm() : base("dl - Setup", new Size(640, 680))
         {
@@ -39,7 +59,7 @@ namespace Dl
             else
             {
                 Title("Install dl " + version);
-                Note("dl downloads with aria2, which comes with it. It's installed for your user only, so no admin rights are needed. Choose the folder and what dl adds to Windows.");
+                Note("dl is installed for your user only, so no admin rights are needed. Choose the folder and what dl adds to Windows - or use it portable, below.");
                 Heading("Install folder");
                 var card = new FieldCard();
                 folder = new FluentTextBox(Installer.DefaultDir) { Dock = DockStyle.Fill, Font = Font, BackColor = Theme.Card };
@@ -63,6 +83,20 @@ namespace Dl
             startMenu = Row("Start menu", "A dl entry that opens the shelf (or the downloads, when there are any)", c.StartMenu);
             path = Row("Add dl to PATH", "Type dl <link> in any Command Prompt or PowerShell window (new windows; for your user only)", c.OnPath);
             apps = Row("Installed apps", "List dl in Windows Settings > Apps, so it can be uninstalled from there", c.InstalledApps);
+
+            if (!manage && !AppPaths.Portable)
+            {
+                Heading("Or don't install");
+                var port = new OptionCard("Use dl portable, from this folder", "Nothing is added to Windows; the settings stay in dl.ini next to dl.exe in " + AppPaths.ExeDir) { Height = 60, Margin = new Padding(0, 0, 0, 4), Font = Font };
+                portableCard = port;
+                List.Controls.Add(port);
+                port.Click += (s, e) => GoPortable();
+            }
+
+            Heading("aria2");
+            var found = Aria2Locator.Find();
+            Note(found != null ? "dl will use " + found.Path + " (" + found.Where + ")."
+                               : "dl downloads with aria2, which isn't included. dl finds aria2c.exe on PATH or next to dl.exe; if there's none, it offers to get it from aria2's GitHub releases the first time it starts.");
 
             if (manage)
             {

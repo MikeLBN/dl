@@ -2,14 +2,16 @@
 
 `dl.exe` downloads with [aria2](https://aria2.github.io/) and shows it the way [rc](https://github.com/MikeLBN/rc) shows copying: a progress window with a speed graph, a queue where every download has its own pause and x, a **shelf** to drop links on, and a small floating circle while you do something else.
 
-It takes web and FTP links (http, https, ftp, sftp), **magnet links**, and **.torrent** and **.metalink** files. aria2 does the downloading - several connections per file, resuming, torrents - and comes with dl, so there's nothing else to install.
+It takes web and FTP links (http, https, ftp, sftp), **magnet links**, and **.torrent** and **.metalink** files. aria2 does the downloading - several connections per file, resuming, torrents. aria2 isn't included: dl uses the aria2c.exe you have, or downloads it for you from aria2's GitHub releases (see [aria2](#aria2)).
+
+It installs per user, or runs **portable** from any folder (a USB stick, `D:\Tools\dl`) with its settings next to `dl.exe`.
 
 Native Windows only: C# on .NET Framework 4.8 (built into Windows 10/11), compiled with Windows' own compiler. Windows 11 style controls in light and dark mode, no console window.
 
 ## Install
 
-1. Download `dl.zip` from **Releases** and unzip it (keep `aria2c.exe` next to `dl.exe`).
-2. Double-click **`dl.exe`**. The **Setup** window opens: pick the folder (default `%LOCALAPPDATA%\Programs\dl`) and what dl adds to Windows, then click **Install**:
+1. Download `dl.zip` from **Releases** and unzip it.
+2. Double-click **`dl.exe`**. The **Setup** window opens. Either choose **Use dl portable, from this folder** (see [Portable](#portable)), or pick the folder (default `%LOCALAPPDATA%\Programs\dl`) and what dl adds to Windows, then click **Install**:
    - **Magnet links** - clicking a magnet link in the browser hands it to dl (the browser may ask once which app to use). If another app had magnet links, dl remembers it and gives them back when you switch this off or uninstall
    - **.torrent and .metalink files** - dl shows up in *Open with* and in Settings > Apps > Default apps
    - **Start menu** - a **dl** entry
@@ -17,6 +19,35 @@ Native Windows only: C# on .NET Framework 4.8 (built into Windows 10/11), compil
    - **Installed apps** - dl shows up in Windows Settings > Apps, so it can be uninstalled from there
 
 No admin rights needed - everything is per user.
+
+The first time dl starts without aria2 it asks how to get it (see [aria2](#aria2)).
+
+## Portable
+
+Portable dl adds nothing to Windows and keeps everything in its own folder:
+
+- `dl.ini` next to `dl.exe` - the settings
+- `dl-data` next to it - the log, the shelf, and aria2's saved queue (and aria2's log)
+- `aria2` next to it - aria2c.exe, if you let dl download it
+
+dl is portable whenever `dl.ini` is next to `dl.exe`. **Use dl portable, from this folder** in Setup creates it; **Settings > Portable mode** switches it on or off later and moves the settings and the queue (dl restarts; running downloads continue). The folder has to be one dl can write to - not Program Files. A portable dl and an installed one can run side by side; each has its own downloads.
+
+## aria2
+
+dl doesn't include aria2. It looks for `aria2c.exe`, in this order:
+
+1. the one chosen in **Settings > aria2** (a file, or a folder with aria2c.exe in it)
+2. next to `dl.exe`
+3. in the `aria2` folder dl downloads it to (next to `dl.exe`, or in dl's data folder when dl's folder is read-only)
+4. on **PATH** - for example after `winget install aria2.aria2` or `scoop install aria2`. dl reads the PATH that Windows has now, so it finds aria2 installed a moment ago
+
+When there's none, dl says so and offers:
+
+- **Download aria2 from GitHub** - the official aria2 1.37.0 build for 64-bit Windows (2.4 MB) from <https://github.com/aria2/aria2/releases>. dl checks it against its known SHA-256 checksum before using it, and saves aria2c.exe with aria2's license files and a note saying where it came from
+- **Choose aria2c.exe…** - one you already have
+- **Look again** - after installing it yourself
+
+The same choices are in **Settings > aria2** (**Browse...**, **Get from GitHub**). Saving another aria2 or new extra options restarts aria2; running downloads continue after a moment.
 
 **Change what's installed:** dl > **Settings** > **Open Setup** (or `dl -setup`).
 **Update:** `dl -update`, or **Check for updates** in Settings (works once the repository is public).
@@ -88,10 +119,11 @@ Examples: `dl -opt max-download-limit=2M <link>`, `dl -opt header="Cookie: a=b" 
 - **Downloads** - folder (default: your Windows Downloads folder), downloads at once (1-10, default 3; the rest wait in the queue), connections per download (1-16, default 8), speed limit, what to do when a file with the same name exists (keep both - the new one becomes `file.1.ext` - or replace it), continue unfinished downloads when dl starts, keep the PC awake while downloading
 - **Torrents** - keep seeding after a torrent finishes (off: stop as soon as it's downloaded)
 - **Window** - theme (same as Windows, light, dark), close when done, keep on top, floating progress widget, what closing the window while downloading does
-- **aria2** - extra aria2 options for every download (for example `--user-agent=...` or `--all-proxy=...`), used the next time dl starts
+- **aria2** - which aria2c.exe dl uses (empty: find it), **Get from GitHub**, and extra aria2 options for every download (for example `--user-agent=...` or `--all-proxy=...`)
+- **Portable** - keep everything next to dl.exe instead of in your user profile
 - **Installation** - where dl is installed, and **Open Setup**
 
-Settings, the log (`logs\yyyy-MM-dd.log`), aria2's log and the saved queue (`session.txt`) live in `%LOCALAPPDATA%\dl`.
+Settings, the log (`logs\yyyy-MM-dd.log`), aria2's log and the saved queue (`session.txt`) live in `%LOCALAPPDATA%\dl` - or, portable, in `dl.ini` and `dl-data` next to dl.exe.
 
 ## How it works
 
@@ -99,9 +131,9 @@ dl starts `aria2c.exe` hidden, with its JSON-RPC interface listening on 127.0.0.
 
 ## Build
 
-`build.bat` builds `dl.exe` and the tests with `csc.exe` from .NET Framework. Put `aria2c.exe` (from [aria2's releases](https://github.com/aria2/aria2/releases), `aria2-1.37.0-win-64bit-build1.zip`) in an `aria2` folder first; `build.bat test` also runs the tests.
+`build.bat` builds `dl.exe` and the tests with `csc.exe` from .NET Framework; `build.bat test` also runs the tests.
 
-GitHub Actions downloads aria2's official Windows build (checksum checked), builds dl, runs the tests - including real aria2 downloads from a small web server (queue order, pause, cancel, a missing file, the saved queue), install and uninstall, and pictures of every window - and publishes `dl.zip` as a new release.
+GitHub Actions builds dl and runs the tests - they get aria2 from GitHub the same way dl does, then run real aria2 downloads from a small web server (queue order, pause, cancel, a missing file, the saved queue), install and uninstall, portable mode, finding aria2, and pictures of every window - and publishes `dl.zip` (dl.exe, this README and the license) as a new release.
 
 ## Versions
 
@@ -118,9 +150,9 @@ It is not an official product of Anthropic, of the aria2 project, or of any comp
 ## Dependencies
 
 - .NET Framework 4.8 (part of Windows) - Windows Forms, and System.Web.Extensions for reading aria2's JSON
-- [aria2](https://github.com/aria2/aria2) 1.37.0, by Tatsuhiro Tsujikawa and contributors - the official Windows build, `aria2c.exe`, included in `dl.zip`. aria2 is free software under the **GNU General Public License, version 2 or later** (`aria2-COPYING.txt`), with the OpenSSL exception (`aria2-LICENSE.OpenSSL.txt`); its authors are in `aria2-AUTHORS.txt`. Its source code is attached to every dl release (`aria2-1.37.0-source.tar.xz`) and is at <https://github.com/aria2/aria2/releases/tag/release-1.37.0>. dl runs aria2c.exe as a separate program and does not change it
+- [aria2](https://github.com/aria2/aria2), by Tatsuhiro Tsujikawa and contributors - **needed, not included** (since v1.0.1). dl runs `aria2c.exe` as a separate program and does not change it. When you ask it to, dl downloads the official aria2 1.37.0 Windows build from aria2's GitHub releases, together with its license files. aria2 is free software under the GNU General Public License, version 2 or later, with the OpenSSL exception; its source code is at <https://github.com/aria2/aria2>
 - Windows' own icon font (Segoe Fluent Icons / Segoe MDL2 Assets) and Segoe UI, part of Windows
 
 ## License
 
-dl itself: [MIT](LICENSE). aria2: GPL-2.0-or-later, see above.
+dl itself: [MIT](LICENSE). aria2 (not part of dl): GPL-2.0-or-later.

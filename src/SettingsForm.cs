@@ -14,7 +14,10 @@ namespace Dl
     {
         readonly FluentTextBox folder, extra;
         readonly FluentDropdown atOnce, conns, limit, existing, theme, onClose;
-        readonly ToggleSwitch resume, awake, seed, wClose, wTop, wWidget;
+        readonly ToggleSwitch resume, awake, seed, wClose, wTop, wWidget, portable;
+        readonly FluentTextBox aria2Path;
+        readonly Label aria2Note;
+        bool aria2Changed;
         public static readonly int[] AtOnce = { 1, 2, 3, 4, 5, 6, 8, 10 };
         public static readonly int[] Conns = { 1, 2, 4, 8, 16 };
         static readonly string[] Themes = { "system", "light", "dark" };
@@ -73,20 +76,56 @@ namespace Dl
             List.Controls.Add(new SettingCard("Closing the window while downloading", "Quitting saves the queue: unfinished downloads continue next time", onClose));
 
             Heading("aria2");
-            var ver = Core.Daemon != null && Core.Daemon.Version.Length > 0 ? "aria2 " + Core.Daemon.Version + " - " : "";
-            Note(ver + Aria2Daemon.ExePath);
+            var found = Aria2Locator.Find();
+            string running = Core.Daemon != null && Core.Daemon.Version.Length > 0 ? "aria2 " + Core.Daemon.Version + ": " : "";
+            aria2Note = Note(found != null ? running + found.Path + " (" + found.Where + ")" : "No aria2c.exe found yet - choose one below, or get it from GitHub.");
+            if (found == null) aria2Note.ForeColor = Theme.Amber;
+            var pathCard = new FieldCard();
+            aria2Path = new FluentTextBox(Settings.Get("Aria2Path", "")) { Dock = DockStyle.Fill, Font = Font, BackColor = Theme.Card };
+            var pickExe = new FluentButton("Browse...") { Dock = DockStyle.Right, Margin = Padding.Empty, BackColor = Theme.Card };
+            var getIt = new FluentButton("Get from GitHub") { Dock = DockStyle.Right, Margin = Padding.Empty, BackColor = Theme.Card };
+            pathCard.Controls.Add(aria2Path); pathCard.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8, BackColor = Theme.Card }); pathCard.Controls.Add(pickExe);
+            pathCard.Controls.Add(new Panel { Dock = DockStyle.Right, Width = 8, BackColor = Theme.Card }); pathCard.Controls.Add(getIt);
+            pathCard.Height = (int)(Font.Height * 2.0) + pathCard.Padding.Vertical;
+            pickExe.Width = pickExe.GetPreferredSize(Size.Empty).Width; getIt.Width = getIt.GetPreferredSize(Size.Empty).Width;
+            List.Controls.Add(pathCard);
+            Note("Leave it empty and dl finds aria2c.exe by itself: next to dl.exe, in the aria2 folder dl downloads it to, or on PATH.");
+            pickExe.Click += (s, e) =>
+            {
+                using (var d = new OpenFileDialog { Title = "Choose aria2c.exe", Filter = "aria2c.exe|aria2c.exe|Programs (*.exe)|*.exe", CheckFileExists = true })
+                    if (d.ShowDialog(this) == DialogResult.OK) aria2Path.Text = d.FileName;
+            };
+            getIt.Click += (s, e) =>
+            {
+                using (var f = new Aria2Form())
+                {
+                    f.StartPosition = FormStartPosition.CenterParent;
+                    if (f.ShowDialog(this) == DialogResult.OK)
+                    {
+                        aria2Path.Text = Settings.Get("Aria2Path", "");
+                        var now = Aria2Locator.Find();
+                        if (now != null) { aria2Note.Text = now.Path + " (" + now.Where + ")"; aria2Note.ForeColor = Theme.Muted; }
+                        aria2Changed = true;
+                    }
+                }
+            };
             var extraCard = new FieldCard();
             extra = new FluentTextBox(Settings.Get("Aria2Extra", "")) { Dock = DockStyle.Fill, Font = Font, BackColor = Theme.Card };
             extraCard.Controls.Add(extra);
             extraCard.Height = (int)(Font.Height * 2.0) + extraCard.Padding.Vertical;
             List.Controls.Add(extraCard);
-            Note("Extra aria2 options for every download, like  --user-agent=Mozilla/5.0  --all-proxy=http://proxy:8080. They take effect the next time dl starts. If aria2 then doesn't start, the downloads window says why.");
+            Note("Extra aria2 options for every download, like  --user-agent=Mozilla/5.0  --all-proxy=http://proxy:8080. Saving a new aria2 or new options restarts aria2; running downloads continue after a moment.");
+
+            Heading("Portable");
+            portable = Row("Portable mode", "Keep the settings in dl.ini and the queue, shelf and logs in dl-data, next to dl.exe in " + AppPaths.ExeDir, AppPaths.Portable);
+            Note(AppPaths.Portable ? "Now portable: everything is in dl's folder. Switch it off to move the settings to your user profile (%LOCALAPPDATA%\\dl)."
+                                   : "Now in your user profile (" + AppPaths.Data + "). Switching it on moves the settings and the queue into dl's folder; dl restarts.");
 
             Heading("Installation");
             var setupBtn = new FluentButton("Open Setup") { Font = Font };
             setupBtn.Size = setupBtn.GetPreferredSize(Size.Empty);
             string dir = Installer.InstallDir;
-            List.Controls.Add(new SettingCard(dir != null ? "Installed in " + dir : "Not installed", "Start menu, PATH, magnet links and torrent files - or uninstall", setupBtn));
+            List.Controls.Add(new SettingCard(dir != null ? "Installed in " + dir : AppPaths.Portable ? "Portable, not installed" : "Not installed", "Start menu, PATH, magnet links and torrent files - or uninstall", setupBtn));
             setupBtn.Click += (s, e) =>
             {
                 try { Process.Start(new ProcessStartInfo(Path.Combine(AppPaths.ExeDir, "dl.exe"), "-setup") { UseShellExecute = false, WorkingDirectory = AppPaths.ExeDir }); } catch { }
@@ -121,7 +160,18 @@ namespace Dl
             }
             try { Directory.CreateDirectory(dir); }
             catch (Exception ex) { MessageBox.Show(this, "The folder can't be used:\r\n\r\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return false; }
-            string oldExtra = Settings.Get("Aria2Extra", "");
+            string oldExtra = Settings.Get("Aria2Extra", ""), oldPath = Settings.Get("Aria2Path", "");
+            string newPath = aria2Path.Text.Trim().Trim('"');
+            if (newPath.Length > 0 && !File.Exists(Environment.ExpandEnvironmentVariables(newPath)) && !File.Exists(Path.Combine(Environment.ExpandEnvironmentVariables(newPath), "aria2c.exe")))
+            {
+                MessageBox.Show(this, "There's no aria2c.exe at\r\n" + newPath + "\r\n\r\nLeave the field empty to let dl find it.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return false;
+            }
+            if (portable.Checked != AppPaths.Portable && Environment.GetEnvironmentVariable("DL_DATA") == null)
+            {
+                string why = portable.Checked ? AppPaths.CanWrite(AppPaths.ExeDir) : null;
+                if (why != null) { MessageBox.Show(this, "dl can't write in its own folder, so it can't be portable there:\r\n" + AppPaths.ExeDir + "\r\n\r\n" + why, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return false; }
+            }
             Settings.Set("DownloadDir", string.Equals(dir.TrimEnd('\\'), Native.DownloadsFolder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ? "" : dir);
             Settings.Set("MaxDownloads", AtOnce[atOnce.SelectedIndex].ToString());
             Settings.Set("Connections", Conns[conns.SelectedIndex].ToString());
@@ -136,9 +186,19 @@ namespace Dl
             ProgressWidget.IsOn = wWidget.Checked;
             Settings.Set("OnClose", OnClose[onClose.SelectedIndex]);
             Settings.Set("Aria2Extra", extra.Text.Trim());
-            if (Core.Ready) Core.ApplySettings();
-            if (extra.Text.Trim() != oldExtra && Core.Ready)
-                MessageBox.Show(this, "The extra aria2 options take effect the next time dl starts.", Text, MessageBoxButtons.OK, MessageBoxIcon.Information);
+            Settings.Set("Aria2Path", newPath);
+            bool restartAria2 = aria2Changed || newPath != oldPath || extra.Text.Trim() != oldExtra;
+            if (portable.Checked != AppPaths.Portable && Environment.GetEnvironmentVariable("DL_DATA") == null && DlContext.Current != null)
+            {
+                bool on = portable.Checked;
+                if (MessageBox.Show(this, (on ? "dl moves its settings and queue into " + AppPaths.ExeDir : "dl moves its settings and queue into " + AppPaths.DefaultData) +
+                                    " and restarts. Running downloads continue after a moment.", Text, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return false;
+                string exeDir = AppPaths.ExeDir, data = AppPaths.Data, local = AppPaths.DefaultData;
+                DlContext.Current.Restart(() => { if (on) PortableMode.Enable(exeDir, data); else PortableMode.Disable(exeDir, local); });
+                return true;
+            }
+            if (restartAria2 && (Core.Ready || Core.StartError != null) && DlContext.Current != null) Core.RestartDaemon();
+            else if (Core.Ready) Core.ApplySettings();
             return true;
         }
     }

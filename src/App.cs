@@ -22,7 +22,7 @@ namespace Dl
         ProgressWidget widget;
         readonly Timer timer;
         readonly Stopwatch clock = Stopwatch.StartNew();
-        bool everReady;
+        bool everReady, askedAria2;
 
         public DlContext()
         {
@@ -164,6 +164,38 @@ namespace Dl
             if (!KeepRunning(s)) Quit();
         }
 
+        /// <summary>"dl needs aria2" over the window in front; once aria2 is there, dl starts it.</summary>
+        public void SetUpAria2()
+        {
+            var owner = front;
+            if (owner == null) { ShowMain(); owner = front; }
+            string result = null;
+            modal++;
+            try
+            {
+                using (var f = new Aria2Form())
+                {
+                    f.StartPosition = FormStartPosition.CenterParent;
+                    if (f.ShowDialog(owner) == DialogResult.OK) result = f.Result;
+                }
+            }
+            finally { modal--; }
+            if (result != null) Core.RestartDaemon();
+        }
+
+        /// <summary>Ends this dl and starts it again (portable mode switched on or off): aria2 stops with its queue saved,
+        /// <paramref name="between"/> moves the files, and the new dl shows the downloads.</summary>
+        public void Restart(Action between)
+        {
+            Exiting = true;
+            timer.Stop();
+            Core.Stop();
+            try { between(); }
+            catch (Exception ex) { MessageBox.Show("dl couldn't move its settings:\r\n\r\n" + ex.Message, "dl", MessageBoxButtons.OK, MessageBoxIcon.Error); }
+            try { Process.Start(new ProcessStartInfo(System.IO.Path.Combine(AppPaths.ExeDir, "dl.exe"), "-show -wait") { UseShellExecute = false, WorkingDirectory = AppPaths.ExeDir }); } catch { }
+            Environment.Exit(0);
+        }
+
         bool KeepRunning(Snapshot s)
         {
             if (Core.StartError != null) return false;
@@ -190,10 +222,13 @@ namespace Dl
                 foreach (var r in Inbox.Take()) { Handle(r); if (Exiting) return; }
                 var s = Core.Last;
                 if (s.Ok) everReady = true;
+                // no aria2c.exe yet: offer to get one, once per start (the downloads window has a button for later)
+                if (Core.Missing && !askedAria2 && modal == 0 && front != null) { askedAria2 = true; SetUpAria2(); return; }
                 UpdateWidget(s);
                 // in the background with nothing left to do: quit
                 if (front == null && modal == 0 && everReady && clock.Elapsed.TotalSeconds > 5 && !KeepRunning(s)) Quit();
-                if (front == null && modal == 0 && Core.StartError != null) Quit();
+                if (front == null && modal == 0 && Core.StartError != null && !Core.Missing) Quit();
+                if (front == null && modal == 0 && Core.Missing && askedAria2) Quit();
             }
             catch (Exception ex) { Log.Write("warn", "tick: " + ex.Message); }
         }

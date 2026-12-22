@@ -115,7 +115,13 @@ static partial class Tests
     // ------------------------------------------------------------------ aria2 itself
     static void Aria2Tests()
     {
-        Check(File.Exists(Path.Combine(AppPaths.ExeDir, "aria2c.exe")), "aria2: aria2c.exe is next to dl.exe");
+        // dl doesn't ship aria2: get it from GitHub the way "Download aria2 from GitHub" does
+        string got = null;
+        try { got = Aria2Getter.Get(Path.Combine(AppPaths.ExeDir, "aria2"), null); } catch (Exception ex) { Check(false, "get aria2: " + ex.Message); }
+        Check(got != null && File.Exists(got) && File.Exists(Path.Combine(AppPaths.ExeDir, "aria2", Aria2Locator.Marker)) && File.Exists(Path.Combine(AppPaths.ExeDir, "aria2", "COPYING")),
+              "get aria2: aria2c.exe " + Aria2Getter.Version + " downloaded from GitHub, checksum checked, with its license");
+        var found = Aria2Locator.Find();
+        Check(found != null && found.Where == "downloaded by dl", "get aria2: dl finds it (" + found + ")");
         string dir = Path.Combine(dataDir, "downloads");
         Directory.CreateDirectory(dir);
         using (var srv = new TestServer())
@@ -245,7 +251,8 @@ static partial class Tests
         string dest = Path.Combine(root, "Programs", "dl");
         var log = new List<string>();
         Installer.Install(AppPaths.ExeDir, dest, new Components(), log);
-        Check(File.Exists(Path.Combine(dest, "dl.exe")) && File.Exists(Path.Combine(dest, "aria2c.exe")), "install: dl.exe and aria2c.exe copied");
+        Check(File.Exists(Path.Combine(dest, "dl.exe")), "install: dl.exe copied");
+        Check(File.Exists(Path.Combine(dest, "aria2", "aria2c.exe")), "install: the aria2 dl downloaded comes along");
         Check(Installer.InstallDir != null && Installer.SameDir(Installer.InstallDir, dest), "install: found as installed");
         Check(File.Exists(Installer.StartMenuLink), "install: Start menu entry");
         Check(UserPath.Contains(dest), "install: on PATH");
@@ -267,7 +274,7 @@ static partial class Tests
         File.WriteAllText(Path.Combine(dest, "mine.txt"), "not dl's");
         Installer.Uninstall(false, true, log);
         Check(Until(() => !File.Exists(Path.Combine(dest, "dl.exe")), 20), "uninstall: dl.exe deleted after the process");
-        Check(!File.Exists(Path.Combine(dest, "aria2c.exe")) && File.Exists(Path.Combine(dest, "mine.txt")), "uninstall: aria2c.exe deleted, other files kept");
+        Check(Until(() => !Directory.Exists(Path.Combine(dest, "aria2")), 10) && File.Exists(Path.Combine(dest, "mine.txt")), "uninstall: dl's aria2 folder deleted, other files kept");
         Check(Installer.InstallDir == null && !Installer.HasAppsEntry && !File.Exists(Installer.StartMenuLink), "uninstall: nothing left registered");
         Eq("\"C:\\Other\\other.exe\" \"%1\"", Installer.RegValue(MagnetCmd, ""), "uninstall: the other app's magnet handler is back");
         Eq(pathBefore.TrimEnd(';'), (Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User) ?? "").TrimEnd(';'), "uninstall: PATH as it was");
@@ -356,6 +363,7 @@ static partial class Tests
         Shot(new HelpForm(null), "help-" + suffix);
         Shot(new HelpForm("This isn't a link (http, https, ftp, sftp, magnet) or a .torrent / .metalink file: example"), "help-error-" + suffix);
         Shot(new CloseDialog(3), "close-" + suffix);
+        Shot(new Aria2Form(), "aria2-" + suffix);
         Shot(new UninstallDialog(), "uninstall-" + suffix);
     }
 

@@ -250,7 +250,15 @@ namespace Dl
     /// <summary>Requests from other dl.exe starts, as files in %LOCALAPPDATA%\dl\inbox, picked up by the running dl.exe.</summary>
     public static class Inbox
     {
-        public const string MutexName = @"Local\dl-aria2-downloads";
+        /// <summary>One running dl per data folder: a portable copy runs next to the installed one without mixing them up.</summary>
+        public static string MutexName { get { return @"Local\dl-" + Hash(AppPaths.Data.TrimEnd('\\').ToLowerInvariant()); } }
+
+        public static string Hash(string s)
+        {
+            uint h = 2166136261;
+            foreach (char c in s) { h ^= c; h *= 16777619; }
+            return h.ToString("x8");
+        }
         public static string Folder { get { string d = Path.Combine(AppPaths.Data, "inbox"); try { Directory.CreateDirectory(d); } catch { } return d; } }
 
         /// <summary>Writes the request and returns its file (deleted by the running dl.exe once it has read it).</summary>
