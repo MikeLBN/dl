@@ -210,8 +210,8 @@ namespace Dl
             get { return value; }
             set { double v = Math.Max(0, Math.Min(100, value)); if (Math.Abs(v - this.value) > 0.01) { this.value = v; Invalidate(); } }
         }
-        public void SetColor(Color c) { barColor = c; Invalidate(); }
-        public void SetState(BarState s) { state = s; Invalidate(); }
+        public void SetColor(Color c) { if (c == barColor) return; barColor = c; Invalidate(); }
+        public void SetState(BarState s) { if (s == state) return; state = s; Invalidate(); }
         protected override void OnPaint(PaintEventArgs e)
         {
             var g = e.Graphics;

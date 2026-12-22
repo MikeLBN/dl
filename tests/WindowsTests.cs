@@ -419,8 +419,36 @@ static partial class Tests
         catch (Exception ex) { Check(false, "widget: " + suffix + " - " + ex); }
     }
 
+    /// <summary>The queue must not flash: an update with the same values repaints no row, a change repaints only that row.</summary>
+    static void ListRepaintTests()
+    {
+        using (var f = new Form { ClientSize = new Size(600, 400), StartPosition = FormStartPosition.Manual, Location = new Point(0, 0), ShowInTaskbar = false })
+        {
+            var list = new DownloadList { Dock = DockStyle.Fill };
+            f.Controls.Add(list);
+            f.Show();
+            var rows = SampleSnapshot(1).Rows();
+            list.SetRows(rows);
+            for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(20); }
+            list.RowRepaints = 0;
+            list.SetRows(SampleSnapshot(1).Rows());
+            for (int i = 0; i < 5; i++) Application.DoEvents();
+            Eq(0, list.RowRepaints, "queue: an update with nothing new repaints no row (no flashing)");
+            var changed = SampleSnapshot(1).Rows();
+            changed[0].Done += 50L * 1048576;
+            list.SetRows(changed);
+            Eq(1, list.RowRepaints, "queue: a download that moved on repaints only its own row");
+            for (int i = 0; i < 5; i++) Application.DoEvents();
+            list.RowRepaints = 0;
+            list.SetRows(changed);
+            Eq(0, list.RowRepaints, "queue: once repainted, the same values don't repaint it again");
+            f.Hide();
+        }
+    }
+
     static void AllWindowTests()
     {
+        ListRepaintTests();
         Application.EnableVisualStyles();
         Theme.Init();
         WindowTests("light");

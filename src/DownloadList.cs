@@ -59,7 +59,33 @@ namespace Dl
                 EndUpdate();
                 hover = -1; hoverButton = -1;
             }
-            Invalidate();
+            else
+            {
+                // same rows: repaint only the ones whose picture changed (progress, speed, status) - no flashing
+                for (int i = 0; i < Items.Count; i++)
+                {
+                    Download d;
+                    if (!rows.TryGetValue((string)Items[i], out d)) continue;
+                    string was;
+                    if (painted.TryGetValue(d.Gid, out was) && was == Look(d, i)) continue;
+                    var r = GetItemRectangle(i);
+                    if (r.IntersectsWith(ClientRectangle)) { Invalidate(r); RowRepaints++; }
+                }
+            }
+            if (painted.Count > Items.Count * 2 + 50) painted.Clear();
+        }
+
+        /// <summary>For tests: how many rows SetRows asked to repaint because something on them changed.</summary>
+        public int RowRepaints;
+        readonly Dictionary<string, string> painted = new Dictionary<string, string>();
+
+        /// <summary>Everything a row shows, as text: when it's the same as last time, the row isn't repainted.</summary>
+        string Look(Download d, int index)
+        {
+            string right, info;
+            Describe(d, out right, out info);
+            double pct = d.IsComplete || d.IsSeeding ? 100 : d.Pct;
+            return d.Status + "|" + d.IsSeeding + "|" + d.Name + "|" + right + "|" + info + "|" + Math.Round(pct * 4) + "|" + (index == hover ? hoverButton : -2);
         }
 
         public Download RowAt(int i) { if (i < 0 || i >= Items.Count) return null; Download d; return rows.TryGetValue((string)Items[i], out d) ? d : null; }
@@ -166,19 +192,50 @@ namespace Dl
             return new Rectangle(right - s, row.Top + (row.Height - s) / 2, s, s);
         }
 
+        // Windows erases a list's background before it draws the rows, which shows as a flash on every update.
+        // dl paints every row completely itself, so only the empty part below the rows is erased.
+        const int WM_ERASEBKGND = 0x14;
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WM_ERASEBKGND)
+            {
+                try
+                {
+                    int used = Items.Count > 0 ? GetItemRectangle(Items.Count - 1).Bottom : 0;
+                    if (used < ClientSize.Height)
+                        using (var g = Graphics.FromHdc(m.WParam))
+                        using (var b = new SolidBrush(BackColor)) g.FillRectangle(b, 0, Math.Max(0, used), ClientSize.Width, ClientSize.Height - Math.Max(0, used));
+                }
+                catch { }
+                m.Result = (IntPtr)1;
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
         protected override void OnDrawItem(DrawItemEventArgs e)
         {
-            var g = e.Graphics;
-            using (var b = new SolidBrush(BackColor)) g.FillRectangle(b, e.Bounds);
-            var d = RowAt(e.Index);
+            if (e.Bounds.Width <= 0 || e.Bounds.Height <= 0) return;
+            // each row is drawn off-screen first and then shown in one go
+            using (var buf = BufferedGraphicsManager.Current.Allocate(e.Graphics, e.Bounds))
+            {
+                DrawRow(buf.Graphics, e.Index, e.Bounds);
+                buf.Render(e.Graphics);
+            }
+        }
+
+        void DrawRow(Graphics g, int index, Rectangle row)
+        {
+            using (var b = new SolidBrush(BackColor)) g.FillRectangle(b, row);
+            var d = RowAt(index);
             if (d == null) return;
+            painted[d.Gid] = Look(d, index);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            var row = e.Bounds;
             float k = g.DpiX / 96f;
-            if (e.Index == hover)
+            if (index == hover)
                 using (var p = Theme.Rounded(new RectangleF(row.Left, row.Top + 1, row.Width - 1, row.Height - 2), 6 * k))
                 using (var b = new SolidBrush(Color.FromArgb(Theme.Dark ? 22 : 12, Theme.Text))) g.FillPath(b, p);
-            if (e.Index > 0 && e.Index != hover && e.Index - 1 != hover)
+            if (index > 0 && index != hover && index - 1 != hover)
                 using (var pen = new Pen(Color.FromArgb(Theme.Dark ? 40 : 28, Theme.Text))) g.DrawLine(pen, row.Left + 22 * k, row.Top, row.Right - 8 * k, row.Top);
 
             Color col = StateColor(d);
@@ -219,7 +276,7 @@ namespace Dl
             {
                 if (acts[i] == null) continue;
                 var r = ButtonRect(row, i);
-                bool hot = e.Index == hover && hoverButton == i;
+                bool hot = index == hover && hoverButton == i;
                 bool danger = acts[i] == "cancel" || acts[i] == "forget";
                 if (hot)
                     using (var p = Theme.Rounded(new RectangleF(r.X, r.Y, r.Width, r.Height), 4 * k))
