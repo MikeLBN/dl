@@ -1,12 +1,34 @@
-# dl
+<p align="center"><img src="docs/img/icon.png" width="72" alt=""></p>
 
-`dl.exe` downloads with [aria2](https://aria2.github.io/) and shows it the way [rc](https://github.com/MikeLBN/rc) shows copying: a progress window with a speed graph, a queue where every download has its own pause and x, a **shelf** to drop links on, and a small floating circle while you do something else.
+<h1 align="center">dl</h1>
 
-It takes web and FTP links (http, https, ftp, sftp), **magnet links**, and **.torrent** and **.metalink** files. aria2 does the downloading - several connections per file, resuming, torrents. aria2 isn't included: dl uses the aria2c.exe you have, or downloads it for you from aria2's GitHub releases (see [aria2](#aria2)).
+<p align="center"><b>A download manager for Windows, built on aria2.</b><br>
+A queue you can see and steer, a shelf to drop links on, magnet links and torrents, and a clean Windows 11 look.</p>
 
-It installs per user, or runs **portable** from any folder (a USB stick, `D:\Tools\dl`) with its settings next to `dl.exe`.
+<p align="center">
+  <a href="https://github.com/MikeLBN/dl/releases/latest/download/dl.zip"><b>Download dl.zip</b></a> &nbsp;·&nbsp;
+  <a href="https://mikelbn.github.io/dl/">Website</a> &nbsp;·&nbsp;
+  <a href="https://github.com/MikeLBN/dl/releases">All releases</a>
+</p>
 
-Native Windows only: C# on .NET Framework 4.8 (built into Windows 10/11), compiled with Windows' own compiler. Windows 11 style controls in light and dark mode, no console window.
+<p align="center"><img src="docs/img/downloads.png" width="640" alt="The dl downloads window: overall progress, a speed graph, the queue and the log"></p>
+
+dl downloads with [aria2](https://aria2.github.io/) and shows it in one calm window: overall progress with a speed graph, a queue where every download has its own pause and x, a **shelf** to collect links on, and a small floating circle while you do something else.
+
+It takes web and FTP links (http, https, ftp, sftp), **magnet links**, and **.torrent** and **.metalink** files. aria2 does the downloading - several connections per file, resuming, torrents. aria2 isn't included: dl uses the aria2c.exe you have, or downloads the official build for you (see [aria2](#aria2)).
+
+## Highlights
+
+- **A real queue** - running downloads first, then the waiting ones in order; pause, resume, cancel, retry or reorder each one
+- **Stats when it's done** - every finished download says *Downloaded 2.11 GB in 43 s at 50.2 MB/s average*, and so does the whole queue
+- **Drop shelf** - drag links in, paste them, or catch every link you copy, then download them all at once
+- **Magnet links and torrents** in the same queue, seeding optional
+- **Floating progress widget** while you work in another app
+- **Portable mode** - run it from any folder with its settings next to `dl.exe`, or install it per user (no admin rights)
+- **Native and light** - C# on .NET Framework 4.8, which is part of Windows 10 and 11; a small zip, light and dark mode, no console windows
+- **Command line** - `dl <link>` hands links to the dl that's already running
+
+<p align="center"><img src="docs/img/shelf.png" width="420" alt="The shelf with links on it"> &nbsp; <img src="docs/img/settings.png" width="420" alt="Settings"></p>
 
 ## Install
 
@@ -50,7 +72,7 @@ When there's none, dl says so and offers:
 The same choices are in **Settings > aria2** (**Browse...**, **Get from GitHub**). Saving another aria2 or new extra options restarts aria2; running downloads continue after a moment.
 
 **Change what's installed:** dl > **Settings** > **Open Setup** (or `dl -setup`).
-**Update:** `dl -update`, or **Check for updates** in Settings (works once the repository is public).
+**Update:** `dl -update`, or **Check for updates** in Settings.
 **Uninstall:** Windows Settings > Apps > Installed apps > **dl**, **Uninstall** in Setup, or `dl -uninstall`. It stops dl and removes what Setup added and dl's program files. Downloaded files are never touched.
 
 ## The shelf
@@ -78,9 +100,9 @@ The x on a row takes a link off; **Clear** empties the shelf. **Keep on top** ke
 - **Overall progress** of everything you added, a **speed graph** that carries on from one download to the next, time left, taskbar progress
 - **The queue:** running downloads first, then the waiting ones in their order (*Next in line*, *2nd in line*…), then finished ones. Each row has its name, a thin colored bar, size, speed, time left and connections, and two buttons:
   - pause / resume, and **x** to cancel (the part that's already downloaded is deleted - a finished file never is)
-  - finished: its stats, like rc's (*Downloaded 2.11 GB in 43 s at 50.2 MB/s average*), show in folder, and x to take it off the list (the file stays). The time counts only downloading, not paused time
-- **When the queue finishes**, the status line gives the total (*3 files downloaded: 6.20 GB in 2 min 05 s at 50.8 MB/s average*) and the average speed shows where the speed was
+  - finished: its stats (*Downloaded 2.11 GB in 43 s at 50.2 MB/s average*), show in folder, and x to take it off the list (the file stays). The time counts only downloading, not paused time
   - failed: try again (it continues from what's there when the server allows it), and x
+- **When the queue finishes**, the status line gives the total (*3 files downloaded: 6.20 GB in 2 min 05 s at 50.8 MB/s average*) and the average speed shows where the speed was
 - **Right-click** a row: open, show in folder, pause, resume, try again, **move to the top / up / down / to the end of the queue**, copy link, cancel
 - **Drop links on the window or press Ctrl+V** to download them straight away
 - **Pause all / Resume all**, **Open folder**, **Settings**, **Clear finished**
@@ -129,6 +151,10 @@ Settings, the log (`logs\yyyy-MM-dd.log`), aria2's log and the saved queue (`ses
 ## Connections
 
 aria2 tries a broken or slow connection again (up to 8 tries, 5 seconds apart) before a download counts as failed. **IPv6** is automatic: when this PC has no IPv6 route, aria2 connects over IPv4 only; and if a download still fails because the server's network can't be reached (Windows: *A socket operation was attempted to an unreachable network*), dl switches aria2 to IPv4 and tries that download again by itself. Settings can make it always or never use IPv6.
+
+## Website
+
+The one-page website at <https://mikelbn.github.io/dl/> is the `docs` folder, published with GitHub Pages by `.github/workflows/pages.yml`. The pictures come from the windows the tests draw.
 
 ## How it works
 

@@ -361,7 +361,6 @@ static partial class Tests
         main.LogForTest(LogKind.Ok, "Downloaded vlc-3.0.21-win64.exe to C:\\Users\\you\\Downloads - 34.0 MB in 3 s at 10.6 MB/s average");
         main.LogForTest(LogKind.Err, "old-driver.exe: The file wasn't found on the server  (aria2: Resource not found)");
         Shot(main, "downloads-" + suffix);
-        Settings.Set("DownloadDir", "");
         var empty = new MainForm();
         empty.ShowForTest(new Snapshot { Ok = true });
         Shot(empty, "downloads-empty-" + suffix);
@@ -385,6 +384,7 @@ static partial class Tests
         Shot(new CloseDialog(3), "close-" + suffix);
         Shot(new Aria2Form(), "aria2-" + suffix);
         Shot(new UninstallDialog(), "uninstall-" + suffix);
+        Settings.Set("DownloadDir", "");
     }
 
     static void WidgetWindowTests(string suffix)

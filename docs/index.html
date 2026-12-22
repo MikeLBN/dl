@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dl - a download manager for Windows, built on aria2</title>
+<meta name="description" content="dl is a free, native Windows download manager built on aria2: a queue with pause and cancel per download, a drop shelf for links, magnet links and torrents, live speed graph, and a portable mode.">
+<meta property="og:title" content="dl - a download manager for Windows, built on aria2">
+<meta property="og:description" content="A queue, a drop shelf for links, magnet links and torrents, and a clean Windows 11 look. Portable if you want it.">
+<meta property="og:image" content="img/downloads.png">
+<link rel="icon" href="img/icon.png">
+<style>
+  :root {
+    --bg: #1c1c1c; --card: #272727; --card2: #2f2f2f; --line: #3a3a3a;
+    --text: #f3f3f3; --muted: #a8a8a8; --accent: #4cc2ff; --accent-dark: #0078d4;
+    --green: #6ccb5f; --radius: 10px;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.6 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, sans-serif; }
+  a { color: var(--accent); text-decoration: none; }
+  a:hover { text-decoration: underline; }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 0 24px; }
+  nav { position: sticky; top: 0; z-index: 5; background: rgba(28,28,28,.85); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+  nav .wrap { display: flex; align-items: center; gap: 24px; height: 56px; }
+  nav .brand { font-weight: 600; font-size: 18px; color: var(--text); display: flex; align-items: center; gap: 10px; }
+  nav .brand img { width: 24px; height: 24px; }
+  nav .links { margin-left: auto; display: flex; gap: 20px; font-size: 14px; }
+  nav .links a { color: var(--muted); }
+  nav .links a:hover { color: var(--text); text-decoration: none; }
+  header { padding: 72px 0 40px; text-align: center; }
+  h1 { font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif; font-size: clamp(36px, 6vw, 58px); line-height: 1.1; margin: 0 0 16px; font-weight: 600; letter-spacing: -.5px; }
+  h1 span { color: var(--accent); }
+  .lead { font-size: 19px; color: var(--muted); max-width: 700px; margin: 0 auto 32px; }
+  .buttons { display: flex; gap: 12px; justify-content: center; flex-wrap: wrap; }
+  .btn { display: inline-flex; align-items: center; gap: 10px; padding: 12px 22px; border-radius: 8px; font-weight: 600; font-size: 16px; border: 1px solid var(--line); color: var(--text); background: var(--card2); }
+  .btn:hover { text-decoration: none; background: #383838; }
+  .btn.primary { background: var(--accent); color: #002033; border-color: var(--accent); }
+  .btn.primary:hover { background: #73d0ff; }
+  .btn svg { width: 18px; height: 18px; }
+  .small { font-size: 14px; color: var(--muted); margin-top: 14px; }
+  .hero-shot { margin: 48px auto 0; max-width: 940px; }
+  .shot { display: block; width: 100%; height: auto; border-radius: var(--radius); border: 1px solid var(--line); box-shadow: 0 24px 60px rgba(0,0,0,.5); background: var(--card); }
+  section { padding: 56px 0; border-top: 1px solid #262626; }
+  h2 { font-size: 30px; margin: 0 0 8px; font-weight: 600; }
+  .sub { color: var(--muted); margin: 0 0 32px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; }
+  .card h3 { margin: 0 0 6px; font-size: 17px; font-weight: 600; }
+  .card p { margin: 0; color: var(--muted); font-size: 15px; }
+  .card .ico { width: 36px; height: 36px; border-radius: 8px; background: rgba(76,194,255,.12); color: var(--accent); display: grid; place-items: center; margin-bottom: 12px; }
+  .card .ico svg { width: 20px; height: 20px; }
+  .split { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: center; }
+  .split.rev > :first-child { order: 2; }
+  @media (max-width: 820px) { .split { grid-template-columns: 1fr; } .split.rev > :first-child { order: 0; } nav .links { display: none; } }
+  ul.check { list-style: none; padding: 0; margin: 0; }
+  ul.check li { padding-left: 28px; position: relative; margin: 8px 0; color: #dcdcdc; }
+  ul.check li::before { content: ""; position: absolute; left: 4px; top: 9px; width: 12px; height: 7px; border-left: 2px solid var(--green); border-bottom: 2px solid var(--green); transform: rotate(-45deg); }
+  .stats { font-family: "Cascadia Mono", Consolas, monospace; font-size: 14px; background: var(--card2); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; color: var(--green); display: inline-block; margin-top: 12px; }
+  pre { background: #141414; border: 1px solid var(--line); border-radius: var(--radius); padding: 18px 20px; overflow-x: auto; font: 14px/1.6 "Cascadia Mono", Consolas, monospace; color: #e6e6e6; margin: 0; }
+  pre .c { color: #7f8c8d; }
+  .steps { counter-reset: s; display: grid; gap: 14px; }
+  .steps .card { position: relative; padding-left: 64px; }
+  .steps .card::before { counter-increment: s; content: counter(s); position: absolute; left: 20px; top: 20px; width: 28px; height: 28px; border-radius: 50%; background: var(--accent); color: #002033; font-weight: 700; display: grid; place-items: center; font-size: 14px; }
+  .note { background: var(--card); border: 1px solid var(--line); border-left: 3px solid var(--accent); border-radius: var(--radius); padding: 16px 20px; color: #dcdcdc; font-size: 15px; }
+  .note + .note { margin-top: 14px; }
+  .note strong { color: var(--text); }
+  footer { border-top: 1px solid var(--line); padding: 32px 0 48px; color: var(--muted); font-size: 14px; }
+  footer .wrap { display: flex; gap: 16px; justify-content: space-between; flex-wrap: wrap; }
+  .shot-row { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; align-items: start; }
+  @media (max-width: 820px) { .shot-row { grid-template-columns: 1fr; } }
+  figcaption { color: var(--muted); font-size: 14px; margin-top: 10px; text-align: center; }
+</style>
+</head>
+<body>
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#"><img src="img/icon.png" alt="">dl</a>
+    <div class="links">
+      <a href="#features">Features</a>
+      <a href="#shelf">Shelf</a>
+      <a href="#portable">Portable</a>
+      <a href="#aria2">aria2</a>
+      <a href="#cli">Command line</a>
+      <a href="https://github.com/MikeLBN/dl">GitHub</a>
+    </div>
+  </div>
+</nav>
+
+<header>
+  <div class="wrap">
+    <h1>Downloads, <span>without the clutter.</span></h1>
+    <p class="lead">dl is a free download manager for Windows built on aria2. Drop links on a shelf, watch the whole queue in one clean window, and pause or cancel any download with one click. Magnet links and torrents work too.</p>
+    <div class="buttons">
+      <a class="btn primary" href="https://github.com/MikeLBN/dl/releases/latest/download/dl.zip">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m0 0-5-5m5 5 5-5M4 20h16"/></svg>
+        Download dl <span id="ver"></span>
+      </a>
+      <a class="btn" href="https://github.com/MikeLBN/dl">
+        <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a12 12 0 0 0-3.8 23.4c.6.1.8-.3.8-.6v-2c-3.3.7-4-1.6-4-1.6-.6-1.4-1.4-1.8-1.4-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-6 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0C17.3 4.7 18.3 5 18.3 5c.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .5Z"/></svg>
+        Source on GitHub
+      </a>
+    </div>
+    <p class="small">Windows 10 and 11 &middot; 64-bit &middot; no admin rights &middot; MIT license &middot; <a href="https://github.com/MikeLBN/dl/releases">all releases</a></p>
+    <div class="hero-shot"><img class="shot" src="img/downloads.png" alt="The dl downloads window: overall progress, a speed graph, the queue with running, waiting, paused, finished and failed downloads, and the log"></div>
+  </div>
+</header>
+
+<section id="features">
+  <div class="wrap">
+    <h2>Everything you need, nothing you don't</h2>
+    <p class="sub">aria2 does the heavy lifting. dl gives it a window you'll actually enjoy using.</p>
+    <div class="grid">
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></div><h3>A real queue</h3><p>Running downloads first, then the waiting ones in order. Pause, resume, cancel or retry each one, and move it up or down with a right-click.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 17l5-6 4 4 5-7 4 5"/></svg></div><h3>Live speed graph</h3><p>Overall progress, time left and a speed graph that carries on from one download to the next, plus progress on the taskbar.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="3" y="7" width="18" height="12" rx="2"/><path d="M8 7V5h8v2"/></svg></div><h3>Drop shelf</h3><p>Collect links as you browse: drag them in, paste them, or let dl catch every link you copy. Then download them all at once.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v6m0 6v6M3 12h6m6 0h6"/><circle cx="12" cy="12" r="3"/></svg></div><h3>Magnets and torrents</h3><p>Click a magnet link in your browser or open a .torrent or .metalink file, and it lands in the same queue. Seeding is optional.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div><h3>Stats when it's done</h3><p>Every finished download says how big it was, how long it took and its average speed. So does the whole queue.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/></svg></div><h3>Floating widget</h3><p>While you work in another app, a small circle shows overall and current progress with the speed in the middle. Click it to come back.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M7 3h10v18H7z"/><path d="M11 17h2"/></svg></div><h3>Portable if you want</h3><p>Run it from a USB stick or any folder. Settings and the queue stay next to dl.exe, and nothing is added to Windows.</p></div>
+      <div class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M5 12l4 4L19 6"/></svg></div><h3>Native and light</h3><p>C# on .NET Framework 4.8, which is already part of Windows. A small zip, Windows 11 style controls, light and dark mode, no console windows.</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap split">
+    <div>
+      <h2>Know exactly what happened</h2>
+      <p class="sub" style="margin-bottom:16px">Each finished row and its log line tell you the size, the time and the average speed. Paused time doesn't count.</p>
+      <div class="stats">Downloaded 2.11 GB in 43 s at 50.2 MB/s average</div>
+      <ul class="check" style="margin-top:20px">
+        <li>Plain-language errors: "The file wasn't found on the server", "There isn't enough free disk space", with aria2's own message next to it</li>
+        <li>Broken connections are tried again, up to 8 times, before a download counts as failed</li>
+        <li>No IPv6 route on your PC? dl uses IPv4 by itself and retries</li>
+        <li>Unfinished downloads survive closing dl or restarting Windows</li>
+      </ul>
+    </div>
+    <figure style="margin:0"><img class="shot" src="img/widget.png" alt="The floating progress widget in light and dark mode"><figcaption>The floating widget, in light and dark mode</figcaption></figure>
+  </div>
+</section>
+
+<section id="shelf">
+  <div class="wrap split rev">
+    <div>
+      <h2>The shelf: collect first, download later</h2>
+      <p class="sub" style="margin-bottom:16px">Open dl from the Start menu and a shelf appears. Fill it however you like:</p>
+      <ul class="check">
+        <li><strong>Drop</strong> links from Firefox or Chrome, .torrent and .metalink files, internet shortcuts, or text with links in it</li>
+        <li><strong>Paste</strong> with Ctrl+V and every link in the text lands on the shelf</li>
+        <li><strong>Catch copied links</strong> while the shelf is open</li>
+        <li>Then <strong>Download</strong>, <strong>Download to&hellip;</strong> a folder, <strong>Add paused</strong>, or <strong>Download first</strong></li>
+      </ul>
+    </div>
+    <figure style="margin:0"><img class="shot" src="img/shelf.png" alt="The dl shelf with a few links on it, ready to download"></figure>
+  </div>
+</section>
+
+<section id="install">
+  <div class="wrap">
+    <h2>Up and running in a minute</h2>
+    <p class="sub">No installer to trust blindly: dl.exe sets itself up, and you choose what it adds to Windows.</p>
+    <div class="steps">
+      <div class="card"><h3>Download and unzip</h3><p>Get <a href="https://github.com/MikeLBN/dl/releases/latest/download/dl.zip">dl.zip</a> from the latest release and unzip it anywhere.</p></div>
+      <div class="card"><h3>Double-click dl.exe</h3><p>Setup opens. Install it for your user (Start menu, PATH, magnet links, .torrent files, Installed apps), or choose <em>Use dl portable, from this folder</em>.</p></div>
+      <div class="card"><h3>Let dl get aria2</h3><p>dl uses the aria2 you already have, or downloads the official build from aria2's GitHub releases for you and checks its checksum.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="portable">
+  <div class="wrap split">
+    <div>
+      <h2>Portable mode</h2>
+      <p class="sub" style="margin-bottom:16px">dl is portable whenever <code>dl.ini</code> is next to <code>dl.exe</code>.</p>
+      <ul class="check">
+        <li><code>dl.ini</code> holds the settings</li>
+        <li><code>dl-data</code> holds the log, the shelf and the saved queue</li>
+        <li><code>aria2</code> holds aria2c.exe, if you let dl download it</li>
+        <li>Switch it on or off in Setup or Settings; dl moves your settings and queue</li>
+      </ul>
+    </div>
+    <figure style="margin:0"><img class="shot" src="img/settings.png" alt="dl's Settings window"></figure>
+  </div>
+</section>
+
+<section id="aria2">
+  <div class="wrap">
+    <h2>aria2, found or fetched</h2>
+    <p class="sub">dl doesn't bundle aria2. It looks for aria2c.exe in this order:</p>
+    <div class="grid">
+      <div class="card"><h3>1. Your choice</h3><p>The file or folder picked in Settings &gt; aria2.</p></div>
+      <div class="card"><h3>2. Next to dl.exe</h3><p>Drop aria2c.exe beside dl.exe and it's used.</p></div>
+      <div class="card"><h3>3. Downloaded by dl</h3><p>The official aria2 1.37.0 64-bit build, verified by its SHA-256 checksum.</p></div>
+      <div class="card"><h3>4. PATH</h3><p>For example after <code>winget install aria2.aria2</code> or <code>scoop install aria2</code>.</p></div>
+    </div>
+  </div>
+</section>
+
+<section id="cli">
+  <div class="wrap">
+    <h2>Command line, too</h2>
+    <p class="sub">Every link you pass goes to the dl that's already running, so scripts and the browser share one queue.</p>
+<pre><span class="c"># download into your downloads folder</span>
+dl https://example.com/file.iso
+<span class="c"># into a folder, under another name, paused, or first in line</span>
+dl -dir D:\ISOs https://example.com/file.iso
+dl -out setup.exe https://example.com/latest
+dl -paused @links.txt
+dl -first magnet:?xt=urn:btih:...
+<span class="c"># any aria2 option for these downloads</span>
+dl -opt max-download-limit=2M https://example.com/big.zip
+<span class="c"># open the shelf or the downloads window, pause or resume everything</span>
+dl -shelf
+dl -show
+dl -pause-all</pre>
+  </div>
+</section>
+
+<section id="about">
+  <div class="wrap">
+    <h2>About</h2>
+    <div class="note"><strong>Made by Claude, Anthropic's AI model, directed by MikeLBN.</strong> MikeLBN decided what it should do and steered the changes; Claude wrote the code. It's provided "as is", without warranty of any kind, and no one involved is liable for any damage or loss from using it. You're responsible for what you download and for having the right to download it. dl isn't an official product of Anthropic or of the aria2 project.</div>
+    <div class="note"><strong>Dependencies:</strong> .NET Framework 4.8 (part of Windows); <a href="https://github.com/aria2/aria2">aria2</a> by Tatsuhiro Tsujikawa and contributors, which is needed but <strong>not included</strong> (GPL-2.0-or-later, run as a separate program); Segoe UI and Windows' icon fonts. dl itself is under the <a href="https://github.com/MikeLBN/dl/blob/main/LICENSE">MIT license</a>.</div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>dl &middot; a download manager for Windows</span>
+    <span><a href="https://github.com/MikeLBN/dl">GitHub</a> &middot; <a href="https://github.com/MikeLBN/dl/releases">Releases</a> &middot; <a href="https://github.com/MikeLBN/dl#readme">Documentation</a></span>
+  </div>
+</footer>
+
+<script>
+  // show the latest version on the download button
+  fetch("https://api.github.com/repos/MikeLBN/dl/releases/latest")
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (j) { if (j && j.tag_name) document.getElementById("ver").textContent = j.tag_name; })
+    .catch(function () {});
+</script>
+</body>
+</html>
