@@ -233,7 +233,7 @@ static partial class Tests
                 Check(right == "Done" && info.StartsWith("Downloaded 1.0 MB in ") && info.Contains("/s average"), "core: the finished row shows its stats  [" + info + "]");
                 Check(Until(() => { int f2 = from; return Core.EventsFrom(ref f2).Any(e => e.Text.StartsWith("Downloaded timed.bin to ") && e.Text.Contains("/s average")); }, 5), "core: the log line has the stats");
                 int bf; long bb; double bs;
-                Check(Until(() => Core.BatchStats(Core.Last, out bf, out bb, out bs) && bf >= 2, 15), "core: the finished queue has total stats");
+                Check(Until(() => Core.BatchStats(Core.Last, out bf, out bb, out bs) && bf >= 1 && bb >= 1024 * 1024, 15), "core: the finished queue has total stats");
 
                 Core.Add(new[] { new LinkItem(LinkKind.Uri, srv.Url("/slow/c.bin")) }, new Core.AddOptions { Paused = true, Out = "renamed.bin" });
                 Check(Until(() => Core.Last.Waiting.Any(x => x.IsPaused), 10), "core: added paused");
@@ -338,14 +338,14 @@ static partial class Tests
     static Snapshot SampleSnapshot(double speedWave)
     {
         var s = new Snapshot { Ok = true, Speed = (long)(18 * 1048576 * speedWave) };
-        s.Active.Add(Http("a1", "active", 4700L * 1048576, 1830L * 1048576, (long)(12.4 * 1048576 * speedWave), "C:/Users/Mike/Downloads/ubuntu-24.04.1-desktop-amd64.iso"));
-        s.Active.Add(Http("a2", "active", 860L * 1048576, 610L * 1048576, (long)(5.6 * 1048576 * speedWave), "C:/Users/Mike/Downloads/Blender 4.3 Windows x64.zip"));
-        var w1 = Http("w1", "waiting", 1200L * 1048576, 0, 0, "C:/Users/Mike/Downloads/Fedora-Workstation-41.iso"); w1.Position = 0; s.Waiting.Add(w1);
+        s.Active.Add(Http("a1", "active", 4700L * 1048576, 1830L * 1048576, (long)(12.4 * 1048576 * speedWave), "C:/Users/you/Downloads/ubuntu-24.04.1-desktop-amd64.iso"));
+        s.Active.Add(Http("a2", "active", 860L * 1048576, 610L * 1048576, (long)(5.6 * 1048576 * speedWave), "C:/Users/you/Downloads/Blender 4.3 Windows x64.zip"));
+        var w1 = Http("w1", "waiting", 1200L * 1048576, 0, 0, "C:/Users/you/Downloads/Fedora-Workstation-41.iso"); w1.Position = 0; s.Waiting.Add(w1);
         var w2 = Http("w2", "waiting", 0, 0, 0, ""); w2.Uris.Clear(); w2.Uris.Add("https://example.com/files/manual.pdf"); w2.Position = 1; s.Waiting.Add(w2);
-        var p = Http("p1", "paused", 300L * 1048576, 120L * 1048576, 0, "C:/Users/Mike/Downloads/podcast-archive.zip"); p.Position = 2; s.Waiting.Add(p);
-        s.Stopped.Add(Http("c1", "complete", 34L * 1048576, 34L * 1048576, 0, "C:/Users/Mike/Downloads/vlc-3.0.21-win64.exe"));
+        var p = Http("p1", "paused", 300L * 1048576, 120L * 1048576, 0, "C:/Users/you/Downloads/podcast-archive.zip"); p.Position = 2; s.Waiting.Add(p);
+        s.Stopped.Add(Http("c1", "complete", 34L * 1048576, 34L * 1048576, 0, "C:/Users/you/Downloads/vlc-3.0.21-win64.exe"));
         Core.SetStatsForTest("c1", 34L * 1048576, 34L * 1048576, 3.2);
-        var e = Http("e1", "error", 0, 0, 0, "C:/Users/Mike/Downloads/old-driver.exe"); e.ErrorCode = "3"; e.ErrorMessage = "Resource not found"; s.Stopped.Add(e);
+        var e = Http("e1", "error", 0, 0, 0, "C:/Users/you/Downloads/old-driver.exe"); e.ErrorCode = "3"; e.ErrorMessage = "Resource not found"; s.Stopped.Add(e);
         return s;
     }
 
@@ -357,7 +357,7 @@ static partial class Tests
         Core.Track(s0);
         for (int i = 0; i < 80; i++) main.ShowForTest(SampleSnapshot(0.6 + 0.4 * Math.Sin(i / 7.0) + 0.1 * Math.Sin(i * 1.7)));
         main.LogForTest(LogKind.Info, "Added: ubuntu-24.04.1-desktop-amd64.iso  (releases.ubuntu.com)");
-        main.LogForTest(LogKind.Ok, "Downloaded vlc-3.0.21-win64.exe (34.0 MB) to C:\\Users\\Mike\\Downloads");
+        main.LogForTest(LogKind.Ok, "Downloaded vlc-3.0.21-win64.exe (34.0 MB) to C:\\Users\\you\\Downloads");
         main.LogForTest(LogKind.Err, "old-driver.exe: The file wasn't found on the server  (aria2: Resource not found)");
         Shot(main, "downloads-" + suffix);
         var empty = new MainForm();

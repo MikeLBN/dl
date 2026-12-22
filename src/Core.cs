@@ -83,7 +83,12 @@ namespace Dl
                 var tm = timing.GetOrAdd(d.Gid, g => new Timing());
                 if (tm.Finished) continue;
                 if (tm.StartDone == -2 && tm.AddedAt >= 0) tm.StartDone = 0;
-                if (tm.StartDone == -1) tm.StartDone = d.IsComplete || d.IsSeeding ? (tm.AddedAt >= 0 ? 0 : -2) : d.Done;
+                if (tm.StartDone == -1)
+                {
+                    // added in this run: it started from nothing, and the time before this first reading counts too
+                    if (tm.AddedAt >= 0) { tm.StartDone = 0; if (d.IsActive || d.IsComplete || d.IsSeeding) tm.Active += Math.Max(0, t - tm.AddedAt - dt); }
+                    else tm.StartDone = d.IsComplete || d.IsSeeding ? -2 : d.Done;
+                }
                 if (d.IsActive && !d.IsSeeding) tm.Active += dt;
                 if ((d.IsComplete || d.IsSeeding) && tm.StartDone != -2)
                 {
@@ -92,6 +97,12 @@ namespace Dl
                     tm.Fetched = Math.Max(0, tm.Total - Math.Max(0, tm.StartDone));
                     // finished between two readings without being seen downloading: the time since it was added
                     tm.Seconds = tm.Active > 0 ? tm.Active : tm.AddedAt >= 0 ? t - tm.AddedAt : 0;
+                    // whatever finishes belongs to the batch, also a quick one that never showed as downloading
+                    lock (batch)
+                    {
+                        if (idleSince >= 0 && t - idleSince > 10) { batch.Clear(); batchActive = 0; BatchNumber++; idleSince = t; }
+                        batch.Add(d.Gid);
+                    }
                 }
             }
         }
