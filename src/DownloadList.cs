@@ -228,6 +228,10 @@ namespace Dl
             }
         }
 
+        // a row is drawn into a buffer that is offset to the row's place: text has to follow that offset,
+        // or every row but the first loses its text and buttons
+        const TextFormatFlags InBuffer = TextFormatFlags.PreserveGraphicsTranslateTransform | TextFormatFlags.PreserveGraphicsClipping;
+
         void DrawRow(Graphics g, int index, Rectangle row)
         {
             using (var b = new SolidBrush(BackColor)) g.FillRectangle(b, row);
@@ -259,10 +263,10 @@ namespace Dl
             var nameFont = d.IsActive ? bold : Font;
             int rw = right.Length > 0 ? TextRenderer.MeasureText(g, right, nameFont, new Size(400, 100), TextFormatFlags.NoPadding).Width + 4 : 0;
             TextRenderer.DrawText(g, d.Name, nameFont, new Rectangle(left, top, Math.Max(10, textRight - left - rw - 8), Font.Height), Theme.Text,
-                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | InBuffer);
             if (rw > 0)
                 TextRenderer.DrawText(g, right, nameFont, new Rectangle(textRight - rw, top, rw, Font.Height), d.IsActive && !d.IsSeeding ? col : col,
-                    TextFormatFlags.NoPrefix | TextFormatFlags.Right | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                    TextFormatFlags.NoPrefix | TextFormatFlags.Right | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | InBuffer);
 
             // thin bar
             float by = top + Font.Height + 5 * k, bh = 4 * k;
@@ -272,7 +276,7 @@ namespace Dl
             if (pct > 0.3) Fluent.FillRound(g, col, new RectangleF(left, by, Math.Max(bh, (float)(track.Width * pct / 100.0)), bh), bh / 2);
 
             TextRenderer.DrawText(g, info, small, new Rectangle(left, (int)(by + bh + 4 * k), Math.Max(10, textRight - left), small.Height + 2),
-                d.IsError ? Theme.Red : Theme.Muted, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                d.IsError ? Theme.Red : Theme.Muted, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | InBuffer);
 
             // buttons
             var acts = Buttons(d);
@@ -296,7 +300,7 @@ namespace Dl
                          : action == "folder" ? Theme.GlyphFolder : Theme.GlyphClose;
             if (icons != null)
             {
-                TextRenderer.DrawText(g, glyph, icons, r, c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+                TextRenderer.DrawText(g, glyph, icons, r, c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | InBuffer);
                 return;
             }
             // no icon font: simple drawn marks

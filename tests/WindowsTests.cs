@@ -352,6 +352,7 @@ static partial class Tests
     static void WindowTests(string suffix)
     {
         // the downloads window with a sample queue (no aria2): running, waiting, paused, done and failed rows
+        Settings.Set("DownloadDir", @"C:\Users\you\Downloads");   // the pictures show a neutral folder
         var main = new MainForm();
         var s0 = SampleSnapshot(1);
         Core.Track(s0);
@@ -360,6 +361,7 @@ static partial class Tests
         main.LogForTest(LogKind.Ok, "Downloaded vlc-3.0.21-win64.exe to C:\\Users\\you\\Downloads - 34.0 MB in 3 s at 10.6 MB/s average");
         main.LogForTest(LogKind.Err, "old-driver.exe: The file wasn't found on the server  (aria2: Resource not found)");
         Shot(main, "downloads-" + suffix);
+        Settings.Set("DownloadDir", "");
         var empty = new MainForm();
         empty.ShowForTest(new Snapshot { Ok = true });
         Shot(empty, "downloads-empty-" + suffix);
@@ -459,6 +461,27 @@ static partial class Tests
             list.RowRepaints = 0;
             list.SetRows(changed);
             Eq(0, list.RowRepaints, "queue: once repainted, the same values don't repaint it again");
+
+            // every row has its text, not only the first (each row is drawn in its own buffer, offset to its place)
+            list.Invalidate(); list.Update();
+            using (var bmp = new Bitmap(list.Width, list.Height))
+            {
+                list.DrawToBitmap(bmp, new Rectangle(0, 0, list.Width, list.Height));
+                var bg = list.BackColor;
+                for (int row = 0; row < Math.Min(4, list.Items.Count); row++)
+                {
+                    var r = list.GetItemRectangle(row);
+                    if (r.Bottom > list.Height) break;
+                    int ink = 0;
+                    for (int y = r.Top + 4; y < r.Top + 4 + list.Font.Height + 4 && y < bmp.Height; y++)
+                        for (int x = r.Left + 30; x < Math.Min(r.Left + 230, bmp.Width); x++)
+                        {
+                            var c = bmp.GetPixel(x, y);
+                            if (Math.Abs(c.R - bg.R) + Math.Abs(c.G - bg.G) + Math.Abs(c.B - bg.B) > 120) ink++;
+                        }
+                    Check(ink > 30, "queue: row " + (row + 1) + " shows its name (" + ink + " text pixels)");
+                }
+            }
             f.Hide();
         }
     }
