@@ -259,7 +259,7 @@ namespace Dl
             hover = index; hoverButton = button;
             if (hover >= 0 && hover < Items.Count) Invalidate(GetItemRectangle(hover));
             var d = RowAt(index);
-            string t = d != null && button >= 0 ? ButtonTip(Buttons(d)[button]) : "";
+            string t = d != null && button >= 0 ? ButtonTip(Buttons(d)[button]) : d != null && d.IsError ? Download.FailureLine(d.ErrorCode, d.ErrorMessage) : "";
             tip.SetToolTip(this, t);
             Cursor = button >= 0 ? Cursors.Hand : Cursors.Default;
         }

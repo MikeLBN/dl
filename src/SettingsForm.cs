@@ -13,7 +13,8 @@ namespace Dl
     public class SettingsForm : CardsForm
     {
         readonly FluentTextBox folder, extra;
-        readonly FluentDropdown atOnce, conns, limit, existing, theme, onClose;
+        readonly FluentDropdown atOnce, conns, limit, existing, theme, onClose, ipv6;
+        static readonly string[] IPv6Modes = { "auto", "on", "off" };
         readonly ToggleSwitch resume, awake, seed, wClose, wTop, wWidget, portable;
         readonly FluentTextBox aria2Path;
         readonly Label aria2Note;
@@ -58,6 +59,9 @@ namespace Dl
             List.Controls.Add(new SettingCard("Speed limit", "For all downloads together (also in the downloads window)", limit));
             existing = Drop(new[] { "Keep both - name the new one file.1.ext", "Replace it" }, Settings.Get("Existing", "rename") == "replace" ? 1 : 0);
             List.Controls.Add(new SettingCard("When a file with the same name exists", "", existing));
+            int v6 = Array.IndexOf(IPv6Modes, Settings.Get("IPv6", "auto"));
+            ipv6 = Drop(new[] { "Automatic", "Always use it", "Never - IPv4 only" }, v6 < 0 ? 0 : v6);
+            List.Controls.Add(new SettingCard("IPv6", Network.HasIPv6Route() ? "This PC has IPv6. Automatic: if a server can't be reached over IPv6, dl switches to IPv4" : "This PC has no IPv6 route, so Automatic connects over IPv4", ipv6));
             resume = Row("Continue unfinished downloads when dl starts", "Otherwise they wait, paused, until you resume them", Settings.GetBool("ResumeOnStart", true));
             awake = Row("Keep the PC awake while downloading", "Windows doesn't go to sleep while something downloads (the screen can still turn off)", Settings.GetBool("KeepAwake", true));
 
@@ -160,7 +164,7 @@ namespace Dl
             }
             try { Directory.CreateDirectory(dir); }
             catch (Exception ex) { MessageBox.Show(this, "The folder can't be used:\r\n\r\n" + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return false; }
-            string oldExtra = Settings.Get("Aria2Extra", ""), oldPath = Settings.Get("Aria2Path", "");
+            string oldExtra = Settings.Get("Aria2Extra", ""), oldPath = Settings.Get("Aria2Path", ""), oldV6 = Settings.Get("IPv6", "auto");
             string newPath = aria2Path.Text.Trim().Trim('"');
             if (newPath.Length > 0 && !File.Exists(Environment.ExpandEnvironmentVariables(newPath)) && !File.Exists(Path.Combine(Environment.ExpandEnvironmentVariables(newPath), "aria2c.exe")))
             {
@@ -187,7 +191,8 @@ namespace Dl
             Settings.Set("OnClose", OnClose[onClose.SelectedIndex]);
             Settings.Set("Aria2Extra", extra.Text.Trim());
             Settings.Set("Aria2Path", newPath);
-            bool restartAria2 = aria2Changed || newPath != oldPath || extra.Text.Trim() != oldExtra;
+            Settings.Set("IPv6", IPv6Modes[ipv6.SelectedIndex]);
+            bool restartAria2 = aria2Changed || newPath != oldPath || extra.Text.Trim() != oldExtra || IPv6Modes[ipv6.SelectedIndex] != oldV6;
             if (portable.Checked != AppPaths.Portable && Environment.GetEnvironmentVariable("DL_DATA") == null && DlContext.Current != null)
             {
                 bool on = portable.Checked;

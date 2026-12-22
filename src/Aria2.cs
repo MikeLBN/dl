@@ -190,7 +190,7 @@ namespace Dl
                 Total = Long(d, "totalLength"), Done = Long(d, "completedLength"), Uploaded = Long(d, "uploadLength"),
                 Speed = Long(d, "downloadSpeed"), UpSpeed = Long(d, "uploadSpeed"),
                 Connections = (int)Long(d, "connections"), Seeders = (int)Long(d, "numSeeders"), Seeder = Str(d, "seeder") == "true",
-                ErrorCode = Str(d, "errorCode"), ErrorMessage = Str(d, "errorMessage"), InfoHash = Str(d, "infoHash"),
+                ErrorCode = Str(d, "errorCode"), ErrorMessage = TidyMessage(Str(d, "errorMessage")), InfoHash = Str(d, "infoHash"),
                 Following = Str(d, "following"), BelongsTo = Str(d, "belongsTo")
             };
             object fb;
@@ -268,9 +268,38 @@ namespace Dl
 
         public string Link { get { return Uris.Count > 0 ? Uris[0] : (InfoHash.Length > 0 ? "magnet:?xt=urn:btih:" + InfoHash : ""); } }
 
+        /// <summary>aria2's message on one line: no line breaks or trailing spaces, "cause:x" as "cause: x".</summary>
+        public static string TidyMessage(string m)
+        {
+            if (string.IsNullOrEmpty(m)) return "";
+            m = System.Text.RegularExpressions.Regex.Replace(m, @"\s+", " ").Trim();
+            m = System.Text.RegularExpressions.Regex.Replace(m, @"\b([Cc]ause):(?=\S)", "$1: ");
+            m = m.Replace(". cause: ", ". Cause: ");
+            return m;
+        }
+
+        /// <summary>The network the server is on can't be reached from this PC - typically an IPv6 address on a PC without IPv6.</summary>
+        public static bool Unreachable(string message)
+        {
+            return !string.IsNullOrEmpty(message) && message.IndexOf("unreachable", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        /// <summary>What the list and the log say about a failure: plain words, then aria2's own message when it adds something.</summary>
+        public static string FailureLine(string code, string message)
+        {
+            string plain = ErrorText(code, message);
+            string tidy = TidyMessage(message);
+            return tidy.Length > 0 && tidy != plain ? plain + " (aria2: " + tidy + ")" : plain;
+        }
+
         /// <summary>Plain words for aria2's exit codes (the full message from aria2 is in the log).</summary>
         public static string ErrorText(string code, string message)
         {
+            message = TidyMessage(message);
+            // aria2 often reports network failures as error 1 ("unknown"); its message says what happened
+            if (Unreachable(message)) return "The server's network can't be reached from this PC";
+            if (message.StartsWith("Network problem has occurred", StringComparison.OrdinalIgnoreCase) && code != "6") code = "6";
+            if (message.IndexOf("timeout", StringComparison.OrdinalIgnoreCase) >= 0 && (code == "1" || code == "")) code = "2";
             switch (code)
             {
                 case "2": return "The server stopped answering (time-out)";
@@ -340,6 +369,7 @@ namespace Dl
         public bool Seed;                    // keep seeding torrents after they finish
         public bool ResumeOnStart = true;    // unfinished downloads from last time start again by themselves
         public string Extra = "";            // more aria2 options, as typed in Settings
+        public bool NoIPv6;                  // connect over IPv4 only
 
         public static DaemonOptions FromSettings()
         {
@@ -352,7 +382,8 @@ namespace Dl
                 Replace = Settings.Get("Existing", "rename") == "replace",
                 Seed = Settings.GetBool("Seed", false),
                 ResumeOnStart = Settings.GetBool("ResumeOnStart", true),
-                Extra = Settings.Get("Aria2Extra", "")
+                Extra = Settings.Get("Aria2Extra", ""),
+                NoIPv6 = Network.UseIPv4Only(Settings.Get("IPv6", "auto"))
             };
         }
 
@@ -383,6 +414,53 @@ namespace Dl
         }
     }
 
+    /// <summary>Whether this PC can reach IPv6 addresses. aria2 tries a server's IPv6 address when it has one; without an IPv6
+    /// route that fails with "A socket operation was attempted to an unreachable network".</summary>
+    public static class Network
+    {
+        /// <summary>Set when a download failed that way in this run: aria2 then runs IPv4-only until dl restarts.</summary>
+        public static volatile bool IPv6Failed;
+
+        /// <summary>Settings "IPv6": auto (use it when this PC has a working IPv6 route) | on | off.</summary>
+        public static bool UseIPv4Only(string setting)
+        {
+            if (setting == "on") return false;
+            if (setting == "off") return true;
+            return IPv6Failed || !HasIPv6Route();
+        }
+
+        /// <summary>A network adapter that's up has a global IPv6 address (not link-local, not a private fc00::/7 one, not a
+        /// tunnel) and an IPv6 gateway.</summary>
+        public static bool HasIPv6Route()
+        {
+            try
+            {
+                foreach (var ni in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    if (ni.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Loopback || ni.NetworkInterfaceType == System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) continue;
+                    var p = ni.GetIPProperties();
+                    bool global = p.UnicastAddresses.Any(u => IsGlobal(u.Address));
+                    bool gateway = p.GatewayAddresses.Any(g => g.Address.AddressFamily == AddressFamily.InterNetworkV6);
+                    if (global && gateway) return true;
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static bool IsGlobal(IPAddress a)
+        {
+            if (a.AddressFamily != AddressFamily.InterNetworkV6) return false;
+            if (a.IsIPv6LinkLocal || a.IsIPv6SiteLocal || a.IsIPv6Multicast || IPAddress.IsLoopback(a)) return false;
+            byte b0 = a.GetAddressBytes()[0];
+            if ((b0 & 0xFE) == 0xFC) return false;                        // unique local fc00::/7
+            var bytes = a.GetAddressBytes();
+            if (bytes[0] == 0x20 && bytes[1] == 0x01 && bytes[2] == 0 && bytes[3] == 0) return false;   // Teredo 2001::/32
+            return (b0 & 0xE0) == 0x20;                                     // global unicast 2000::/3
+        }
+    }
+
     /// <summary>The aria2c.exe dl runs (found by Aria2Locator). It ends by itself if dl.exe ends (--stop-with-process).</summary>
     public class Aria2Daemon
     {
@@ -395,6 +473,7 @@ namespace Dl
         public static Aria2Found Found { get { return Aria2Locator.Find(); } }
         public static string ExePath { get { var f = Found; return f != null ? f.Path : ""; } }
         public string UsedExe = "";
+        public bool NoIPv6;
 
         public static string SessionFile { get { return Path.Combine(AppPaths.Data, "session.txt"); } }
         public static string LogFile { get { return Path.Combine(AppPaths.Data, "aria2.log"); } }
@@ -422,6 +501,8 @@ namespace Dl
                 "--auto-file-renaming=" + (o.Replace ? "false" : "true"), "--allow-overwrite=" + (o.Replace ? "true" : "false"),
                 "--seed-time=" + (o.Seed ? "-1" : "0"),
                 "--content-disposition-default-utf8=true",
+                // a dropped or slow connection gets more tries before the download counts as failed
+                "--max-tries=8", "--retry-wait=5", "--connect-timeout=30", "--timeout=60",
                 "--max-download-result=1000",
                 Q("--save-session=" + SessionFile), "--save-session-interval=20",
                 Q("--log=" + LogFile), "--log-level=warn",
@@ -429,6 +510,7 @@ namespace Dl
             };
             if (hasSession) a.Add(Q("--input-file=" + SessionFile));
             if (!o.ResumeOnStart) a.Add("--pause=true");
+            if (o.NoIPv6) a.Add("--disable-ipv6=true");
             string s = string.Join(" ", a);
             if (!string.IsNullOrWhiteSpace(o.Extra)) s += " " + o.Extra.Trim();
             return s;
@@ -450,6 +532,7 @@ namespace Dl
             if (found == null) throw new Aria2MissingException();
             string exe = found.Path;
             UsedExe = found.ToString();
+            NoIPv6 = o.NoIPv6;
             try { var fi = new FileInfo(LogFile); if (fi.Exists && fi.Length > 4 * 1024 * 1024) fi.Delete(); } catch { }
             try { Directory.CreateDirectory(o.Dir); } catch { }
             bool hasSession = false;

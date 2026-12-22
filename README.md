@@ -116,7 +116,7 @@ Examples: `dl -opt max-download-limit=2M <link>`, `dl -opt header="Cookie: a=b" 
 
 `dl -settings`, or **Settings** in either window:
 
-- **Downloads** - folder (default: your Windows Downloads folder), downloads at once (1-10, default 3; the rest wait in the queue), connections per download (1-16, default 8), speed limit, what to do when a file with the same name exists (keep both - the new one becomes `file.1.ext` - or replace it), continue unfinished downloads when dl starts, keep the PC awake while downloading
+- **Downloads** - folder (default: your Windows Downloads folder), downloads at once (1-10, default 3; the rest wait in the queue), connections per download (1-16, default 8), speed limit, what to do when a file with the same name exists (keep both - the new one becomes `file.1.ext` - or replace it), **IPv6** (automatic, always, or never - IPv4 only), continue unfinished downloads when dl starts, keep the PC awake while downloading
 - **Torrents** - keep seeding after a torrent finishes (off: stop as soon as it's downloaded)
 - **Window** - theme (same as Windows, light, dark), close when done, keep on top, floating progress widget, what closing the window while downloading does
 - **aria2** - which aria2c.exe dl uses (empty: find it), **Get from GitHub**, and extra aria2 options for every download (for example `--user-agent=...` or `--all-proxy=...`)
@@ -124,6 +124,10 @@ Examples: `dl -opt max-download-limit=2M <link>`, `dl -opt header="Cookie: a=b" 
 - **Installation** - where dl is installed, and **Open Setup**
 
 Settings, the log (`logs\yyyy-MM-dd.log`), aria2's log and the saved queue (`session.txt`) live in `%LOCALAPPDATA%\dl` - or, portable, in `dl.ini` and `dl-data` next to dl.exe.
+
+## Connections
+
+aria2 tries a broken or slow connection again (up to 8 tries, 5 seconds apart) before a download counts as failed. **IPv6** is automatic: when this PC has no IPv6 route, aria2 connects over IPv4 only; and if a download still fails because the server's network can't be reached (Windows: *A socket operation was attempted to an unreachable network*), dl switches aria2 to IPv4 and tries that download again by itself. Settings can make it always or never use IPv6.
 
 ## How it works
 

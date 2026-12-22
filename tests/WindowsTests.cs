@@ -184,7 +184,8 @@ static partial class Tests
             finally { d.Stop(); }
             Check(File.Exists(Aria2Daemon.SessionFile) && File.ReadAllText(Aria2Daemon.SessionFile).Contains("/slow/big.bin"), "session: the unfinished download is saved");
             var d2 = new Aria2Daemon();
-            d2.Start(new DaemonOptions { Dir = dir, MaxDownloads = 1, Connections = 1, ResumeOnStart = false });
+            d2.Start(new DaemonOptions { Dir = dir, MaxDownloads = 1, Connections = 1, ResumeOnStart = false, NoIPv6 = true });
+            Check(d2.Running && d2.NoIPv6, "aria2: starts IPv4-only (--disable-ipv6)");
             try
             {
                 var s2 = d2.Rpc.Snapshot();

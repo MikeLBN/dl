@@ -53,7 +53,9 @@ namespace Dl
             try
             {
                 var d = new Aria2Daemon();
-                d.Start(DaemonOptions.FromSettings());
+                var o = DaemonOptions.FromSettings();
+                d.Start(o);
+                if (o.NoIPv6) Log.Write("info", "aria2 uses IPv4 only (" + (Network.IPv6Failed ? "IPv6 failed in this run" : Settings.Get("IPv6", "auto") == "off" ? "Settings" : "no IPv6 route on this PC") + ")");
                 Daemon = d;
                 StartError = null; Missing = false;
                 Ready = true;
@@ -187,8 +189,18 @@ namespace Dl
                 else if (d.IsSeeding && !old.IsSeeding)
                     Event(LogKind.Ok, "Downloaded " + d.Name + (d.Total > 0 ? " (" + Util.Size(d.Total) + ")" : "") + " - now seeding (sharing it with others)");
                 else if (d.IsError)
-                    Event(LogKind.Err, d.Name + ": " + Download.ErrorText(d.ErrorCode, d.ErrorMessage) +
-                                       (d.ErrorMessage.Length > 0 && Download.ErrorText(d.ErrorCode, "") != d.ErrorMessage ? "  (aria2: " + d.ErrorMessage + ")" : ""));
+                {
+                    Event(LogKind.Err, d.Name + ": " + Download.FailureLine(d.ErrorCode, d.ErrorMessage));
+                    // aria2 tried an IPv6 address this PC can't reach: switch aria2 to IPv4 and try again, once per run
+                    var daemon = Daemon;
+                    if (Download.Unreachable(d.ErrorMessage) && daemon != null && !daemon.NoIPv6 && Settings.Get("IPv6", "auto") == "auto" && !Network.IPv6Failed)
+                    {
+                        Network.IPv6Failed = true;
+                        Event(LogKind.Info, "This PC can't reach the server over IPv6 - dl switched aria2 to IPv4 and tries " + d.Name + " again");
+                        RestartDaemon();
+                        Retry(d);
+                    }
+                }
             }
         }
 

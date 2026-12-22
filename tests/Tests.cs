@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Text;
 using Dl;
 
@@ -216,6 +217,17 @@ static partial class Tests
 
         Eq("The file wasn't found on the server", Download.ErrorText("3", "Resource not found"), "error: 404 in plain words");
         Eq("Something odd", Download.ErrorText("99", "Something odd"), "error: unknown code -> aria2's message");
+        string raw = "Network problem has occurred. cause:A socket operation was attempted to an unreachable network.\r\n";
+        Eq("Network problem has occurred. Cause: A socket operation was attempted to an unreachable network.", Download.TidyMessage(raw), "error: aria2's message on one line, space after cause:");
+        Eq("The server's network can't be reached from this PC", Download.ErrorText("1", raw), "error: unreachable network in plain words");
+        string line = Download.FailureLine("1", raw);
+        Check(line.EndsWith("unreachable network.)") && line.IndexOf('\n') < 0 && line.IndexOf("cause:A") < 0, "error: log line on one line, bracket closed on it  [" + line + "]");
+        Eq("Bad uri=http://e.com/a", Download.TidyMessage("Bad uri=http://e.com/a"), "error: links in aria2's message left alone");
+        Check(Download.Unreachable(raw) && !Download.Unreachable("Resource not found"), "error: unreachable network recognized");
+        Eq("Network problem - the connection broke or couldn't be made", Download.ErrorText("1", "Network problem has occurred. cause:Connection reset"), "error: other network problems in plain words");
+        Eq("The file wasn't found on the server", Download.FailureLine("3", ""), "error: no aria2 message -> no brackets");
+        var row = Download.From(D("gid", "x", "status", "error", "errorCode", "1", "errorMessage", raw));
+        Eq("Network problem has occurred. Cause: A socket operation was attempted to an unreachable network.", row.ErrorMessage, "error: message tidied when read");
     }
 
     static void ArgumentTests()
@@ -231,6 +243,14 @@ static partial class Tests
         Check(a.Contains("--seed-time=0"), "aria2: no seeding");
         Check(a.Contains("--input-file=") && a.Contains("--pause=true"), "aria2: saved queue read back, paused at start");
         Check(a.EndsWith(" --user-agent=X"), "aria2: extra options last");
+        Check(a.Contains("--max-tries=8") && a.Contains("--retry-wait=5") && a.Contains("--connect-timeout=30"), "aria2: retries a broken connection before giving up");
+        Check(!a.Contains("--disable-ipv6"), "aria2: IPv6 allowed by default");
+        o.NoIPv6 = true;
+        Check(Aria2Daemon.Arguments(o, 1, "s", 1, false).Contains("--disable-ipv6=true"), "aria2: IPv4 only when asked");
+        Check(!Network.UseIPv4Only("on") && Network.UseIPv4Only("off"), "IPv6 setting: always / never");
+        Check(Network.IsGlobal(IPAddress.Parse("2a01:110::1")) && !Network.IsGlobal(IPAddress.Parse("fe80::1")) && !Network.IsGlobal(IPAddress.Parse("fd00::5"))
+              && !Network.IsGlobal(IPAddress.Parse("2001:0:5ef5:79fd::1")) && !Network.IsGlobal(IPAddress.Parse("10.0.0.1")), "IPv6: only global addresses count (not link-local, private, Teredo or IPv4)");
+        Console.WriteLine("      this PC has an IPv6 route: " + Network.HasIPv6Route());
         var g = o.Global();
         Check(g["max-overall-download-limit"] == "512K" && g["dir"] == "D:\\My Downloads\\" && g["seed-time"] == "0", "aria2: options Settings change while it runs");
         var opt = new Core.AddOptions { Dir = "E:\\X", Out = "n.iso", Connections = 3, Paused = true };
