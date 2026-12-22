@@ -357,7 +357,7 @@ static partial class Tests
         Core.Track(s0);
         for (int i = 0; i < 80; i++) main.ShowForTest(SampleSnapshot(0.6 + 0.4 * Math.Sin(i / 7.0) + 0.1 * Math.Sin(i * 1.7)));
         main.LogForTest(LogKind.Info, "Added: ubuntu-24.04.1-desktop-amd64.iso  (releases.ubuntu.com)");
-        main.LogForTest(LogKind.Ok, "Downloaded vlc-3.0.21-win64.exe (34.0 MB) to C:\\Users\\you\\Downloads");
+        main.LogForTest(LogKind.Ok, "Downloaded vlc-3.0.21-win64.exe to C:\\Users\\you\\Downloads - 34.0 MB in 3 s at 10.6 MB/s average");
         main.LogForTest(LogKind.Err, "old-driver.exe: The file wasn't found on the server  (aria2: Resource not found)");
         Shot(main, "downloads-" + suffix);
         var empty = new MainForm();
