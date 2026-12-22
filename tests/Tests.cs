@@ -48,6 +48,7 @@ static partial class Tests
         if (Environment.OSVersion.Platform == PlatformID.Win32NT)
         {
             Run("aria2 downloads", Aria2Tests);
+            Run("seeding options", SeedOptionsTest);
             Run("core", CoreTests);
             Run("torrent (real, from the internet - only reported)", TorrentTrial);
             Run("setup", SetupTestsOnWindows);
@@ -246,6 +247,20 @@ static partial class Tests
         Check(a.EndsWith(" --user-agent=X"), "aria2: extra options last");
         Check(a.Contains("--max-tries=8") && a.Contains("--retry-wait=5") && a.Contains("--connect-timeout=30"), "aria2: retries a broken connection before giving up");
         Check(!a.Contains("--disable-ipv6"), "aria2: IPv6 allowed by default");
+        Check(a.Contains("--seed-time=0"), "aria2: no seeding when it's off");
+        var seeding = new DaemonOptions { Seed = true };
+        string sa = Aria2Daemon.Arguments(seeding, 1, "s", 1, false);
+        Check(sa.Contains("--seed-ratio=0.0") && sa.Contains("--seed-time=5256000") && sa.Contains("--max-overall-upload-limit=0"), "seeding: no limits = seed until removed  [" + sa + "]");
+        seeding.SeedRatio = 1.5; seeding.SeedMinutes = 120; seeding.UpLimitKB = 512;
+        sa = Aria2Daemon.Arguments(seeding, 1, "s", 1, false);
+        Check(sa.Contains("--seed-ratio=1.5") && sa.Contains("--seed-time=120") && sa.Contains("--max-overall-upload-limit=512K"), "seeding: ratio, time and upload limit");
+        Check(seeding.Global()["seed-ratio"] == "1.5" && seeding.Global()["seed-time"] == "120" && seeding.Global()["max-overall-upload-limit"] == "512K", "seeding: the same when Settings are saved while aria2 runs");
+        foreach (var mode in new[] { "skip", "ask" })
+        {
+            string m = Aria2Daemon.Arguments(new DaemonOptions { Existing = mode }, 1, "s", 1, false);
+            Check(m.Contains("--auto-file-renaming=false") && m.Contains("--allow-overwrite=false"), "existing file, " + mode + ": aria2 neither renames nor replaces (it stops, and dl skips or asks)");
+        }
+        Check(Aria2Daemon.Arguments(new DaemonOptions(), 1, "s", 1, false).Contains("--auto-file-renaming=true"), "existing file: keep both by default");
         Check(a.Contains("--file-allocation=falloc"), "aria2: big files get their space at once, not after writing zeros");
         Check(a.Contains("--dht-file-path=") && a.Contains("dht.dat") && a.Contains("--dht-entry-point=") && a.Contains("--bt-enable-lpd=true") && a.Contains("--enable-peer-exchange=true"), "aria2: torrents start faster (DHT kept between runs, local peers, peer exchange)");
         Check(a.Contains("--enable-dht6=true"), "aria2: DHT over IPv6 too when IPv6 is used");
@@ -337,6 +352,19 @@ static partial class Tests
         var meta = Http("m1", "active", 0, 0, 0, ""); meta.IsTorrent = true; meta.IsMetadata = true; meta.Connections = 0;
         DownloadList.Describe(meta, out right, out info);
         Check(info.StartsWith("Getting the torrent's details from peers") && info.Contains("looking for peers"), "row: magnet link still getting its details  [" + info + "]");
+
+        var skipped = Http("sk", "error", 100, 0, 0, "D:/Downloads/a.iso"); skipped.ErrorCode = "13"; skipped.ErrorMessage = "File already exists";
+        DownloadList.Describe(skipped, out right, out info);
+        Check(right == "Skipped" && info == "Already in D:\\Downloads" && skipped.IsSkipped && !skipped.IsFailed, "row: a file that was already there is skipped, not failed  [" + info + "]");
+        Check(DownloadList.Buttons(skipped)[0] == "folder", "row: a skipped file shows its folder");
+        Eq("a.1.iso", ExistsDialog.Numbered("a.iso"), "existing file: the numbered name");
+        Eq(500L, Util.ParseSpeedKB("500", false), "speed typed: 500 KB/s");
+        Eq(2560L, Util.ParseSpeedKB("2.5", true), "speed typed: 2.5 MB/s");
+        Eq(2560L, Util.ParseSpeedKB(" 2,5 ", true), "speed typed: 2,5 MB/s (comma)");
+        Check(Util.ParseSpeedKB("fast", true) < 0 && Util.ParseSpeedKB("0", false) < 0 && Util.ParseSpeedKB("-3", true) < 0, "speed typed: not a number above 0 is refused");
+        Eq("1 hour", SettingsForm.MinutesName(60), "seeding time: 1 hour");
+        Eq("1 week", SettingsForm.MinutesName(10080), "seeding time: 1 week");
+        Eq("At ratio 1.0", SettingsForm.RatioName(1), "seeding ratio name");
 
         // finished stats, like rc's "average ..." line
         Eq("43 s", Util.Took(43.2), "took: seconds");

@@ -13,7 +13,22 @@ namespace Dl
     public class SettingsForm : CardsForm
     {
         readonly FluentTextBox folder, extra;
-        readonly FluentDropdown atOnce, conns, limit, existing, theme, onClose, ipv6;
+        readonly FluentDropdown atOnce, conns, existing, theme, onClose, ipv6, seedRatio, seedTime;
+        readonly SpeedLimitDropdown limit, upLimit;
+        readonly List<Control> seedCards = new List<Control>();
+        public static readonly string[] ExistingModes = { "rename", "replace", "skip", "ask" };
+        public static readonly double[] Ratios = { 0, 0.5, 1, 1.5, 2, 3, 5 };
+        public static readonly int[] SeedTimes = { 0, 15, 30, 60, 120, 360, 720, 1440, 10080 };
+
+        public static string RatioName(double r) { return r <= 0 ? "No ratio limit" : "At ratio " + r.ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture); }
+        public static string MinutesName(int m)
+        {
+            if (m <= 0) return "No time limit";
+            if (m % 10080 == 0) return Fmt.Count(m / 10080, "week", "weeks");
+            if (m % 1440 == 0) return Fmt.Count(m / 1440, "day", "days");
+            if (m % 60 == 0) return Fmt.Count(m / 60, "hour", "hours");
+            return Fmt.Count(m, "minute", "minutes");
+        }
         static readonly string[] IPv6Modes = { "auto", "on", "off" };
         readonly ToggleSwitch resume, awake, seed, wClose, wTop, wWidget, portable;
         readonly FluentTextBox aria2Path;
@@ -51,13 +66,10 @@ namespace Dl
             List.Controls.Add(new SettingCard("Downloads at once", "The rest wait in the queue, in its order", atOnce));
             conns = Drop(Conns.Select(n => n == 1 ? "1 connection" : n + " connections").ToArray(), Index(Conns, Settings.GetInt("Connections", 8)));
             List.Controls.Add(new SettingCard("Connections per download", "More connections are often faster; some servers allow only a few", conns));
-            long lim = Settings.GetInt("LimitKB", 0);
-            var lnames = MainForm.Limits.Select(MainForm.LimitName).ToList();
-            int li = Array.IndexOf(MainForm.Limits, lim);
-            if (li < 0) { lnames.Add(MainForm.LimitName(lim)); li = lnames.Count - 1; }
-            limit = Drop(lnames.ToArray(), li);
-            List.Controls.Add(new SettingCard("Speed limit", "For all downloads together (also in the downloads window)", limit));
-            existing = Drop(new[] { "Keep both - name the new one file.1.ext", "Replace it" }, Settings.Get("Existing", "rename") == "replace" ? 1 : 0);
+            limit = Limit(Settings.GetInt("LimitKB", 0), "No speed limit", "Download speed limit");
+            List.Controls.Add(new SettingCard("Speed limit", "For all downloads together (also in the downloads window). Custom… lets you type your own", limit));
+            int ex = Array.IndexOf(ExistingModes, Settings.Get("Existing", "rename"));
+            existing = Drop(new[] { "Keep both - name the new one file.1.ext", "Replace it", "Skip it - keep the file that's there", "Ask each time" }, ex < 0 ? 0 : ex);
             List.Controls.Add(new SettingCard("When a file with the same name exists", "", existing));
             int v6 = Array.IndexOf(IPv6Modes, Settings.Get("IPv6", "auto"));
             ipv6 = Drop(new[] { "Automatic", "Always use it", "Never - IPv4 only" }, v6 < 0 ? 0 : v6);
@@ -66,7 +78,21 @@ namespace Dl
             awake = Row("Keep the PC awake while downloading", "Windows doesn't go to sleep while something downloads (the screen can still turn off)", Settings.GetBool("KeepAwake", true));
 
             Heading("Torrents");
-            seed = Row("Keep seeding after a torrent finishes", "Share it with others until you remove it from the list (off: stop as soon as it's downloaded)", Settings.GetBool("Seed", false));
+            seed = Row("Keep seeding after a torrent finishes", "Share it with others until a limit below is reached or you remove it from the list (off: stop as soon as it's downloaded)", Settings.GetBool("Seed", false));
+            double ratio = Settings.GetDouble("SeedRatio", 0);
+            var rv = Ratios.ToList(); if (!rv.Contains(ratio)) rv.Add(ratio);
+            seedRatio = Drop(rv.Select(RatioName).ToArray(), rv.IndexOf(ratio));
+            seedRatio.Tag = rv;
+            seedCards.Add(new SettingCard("Stop seeding at a share ratio", "1.0 = when you've uploaded as much as you downloaded", seedRatio));
+            int mins = Settings.GetInt("SeedMinutes", 0);
+            var tv = SeedTimes.ToList(); if (!tv.Contains(mins)) tv.Add(mins);
+            seedTime = Drop(tv.Select(MinutesName).ToArray(), tv.IndexOf(mins));
+            seedTime.Tag = tv;
+            seedCards.Add(new SettingCard("Stop seeding after", "Whichever comes first, the ratio or the time", seedTime));
+            upLimit = Limit(Settings.GetInt("UpLimitKB", 0), "No upload limit", "Upload speed limit");
+            seedCards.Add(new SettingCard("Upload speed limit", "For all torrents together. Custom… lets you type your own", upLimit));
+            foreach (var c in seedCards) { c.Visible = seed.Checked; List.Controls.Add(c); }
+            seed.CheckedChanged += (s, e) => { foreach (var c in seedCards) c.Visible = seed.Checked; FitWidths(); };
 
             Heading("Window");
             int ti = Array.IndexOf(Themes, Settings.Get("Theme", "system").ToLowerInvariant());
@@ -147,6 +173,13 @@ namespace Dl
             FitWidths();
         }
 
+        SpeedLimitDropdown Limit(long kb, string none, string title)
+        {
+            var d = new SpeedLimitDropdown(kb, none, title) { Font = Font };
+            d.Size = new Size(Math.Max(170, d.GetPreferredSize(Size.Empty).Width), d.GetPreferredSize(Size.Empty).Height);
+            return d;
+        }
+
         FluentDropdown Drop(string[] items, int index)
         {
             var d = new FluentDropdown(items, index) { Font = Font };
@@ -179,8 +212,12 @@ namespace Dl
             Settings.Set("DownloadDir", string.Equals(dir.TrimEnd('\\'), Native.DownloadsFolder.TrimEnd('\\'), StringComparison.OrdinalIgnoreCase) ? "" : dir);
             Settings.Set("MaxDownloads", AtOnce[atOnce.SelectedIndex].ToString());
             Settings.Set("Connections", Conns[conns.SelectedIndex].ToString());
-            if (limit.SelectedIndex < MainForm.Limits.Length) Settings.Set("LimitKB", MainForm.Limits[limit.SelectedIndex].ToString());
-            Settings.Set("Existing", existing.SelectedIndex == 1 ? "replace" : "rename");
+            Settings.Set("LimitKB", limit.KB.ToString());
+            Settings.Set("Existing", ExistingModes[existing.SelectedIndex]);
+            Core.ResetExistingForAll();
+            Settings.Set("SeedRatio", ((List<double>)seedRatio.Tag)[seedRatio.SelectedIndex].ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture));
+            Settings.Set("SeedMinutes", ((List<int>)seedTime.Tag)[seedTime.SelectedIndex].ToString());
+            Settings.Set("UpLimitKB", upLimit.KB.ToString());
             Settings.SetBool("ResumeOnStart", resume.Checked);
             Settings.SetBool("KeepAwake", awake.Checked);
             Settings.SetBool("Seed", seed.Checked);

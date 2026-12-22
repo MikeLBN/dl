@@ -142,6 +142,8 @@ namespace Dl
                 else if (d.Total > 0) parts.Add(Util.Size(d.Total));
                 parts.Add("in " + d.Dir.Replace('/', '\\'));
             }
+            else if (d.IsSkipped && Core.IsAsking(d.Gid)) { right = "Already there"; parts.Add("A file with this name is in " + d.Dir.Replace('/', '\\') + " - waiting for your answer"); }
+            else if (d.IsSkipped) { right = "Skipped"; parts.Add("Already in " + d.Dir.Replace('/', '\\')); }
             else if (d.IsError) { right = "Failed"; parts.Add(Download.ErrorText(d.ErrorCode, d.ErrorMessage)); }
             else if (d.IsRemoved) { right = "Cancelled"; }
             info = string.Join(dot, parts);
@@ -168,7 +170,7 @@ namespace Dl
             if (d.IsSeeding) return new[] { "folder", "forget" };
             if (d.IsActive || d.IsWaiting) return new[] { "pause", "cancel" };
             if (d.IsPaused) return new[] { "resume", "cancel" };
-            if (d.IsComplete) return new[] { "folder", "forget" };
+            if (d.IsComplete || d.IsSkipped) return new[] { "folder", "forget" };
             if (d.IsError || d.IsRemoved) return new[] { d.Uris.Count > 0 || d.IsTorrent ? "retry" : null, "forget" };
             return new[] { null, "forget" };
         }
@@ -189,6 +191,7 @@ namespace Dl
 
         static Color StateColor(Download d)
         {
+            if (d.IsSkipped) return Core.IsAsking(d.Gid) ? Theme.Amber : Theme.Gray;
             if (d.IsError) return Theme.Red;
             if (d.IsPaused) return Theme.Amber;
             if (d.IsComplete) return Theme.Green;
@@ -289,7 +292,7 @@ namespace Dl
             if (pct > 0.3) Fluent.FillRound(g, col, new RectangleF(left, by, Math.Max(bh, (float)(track.Width * pct / 100.0)), bh), bh / 2);
 
             TextRenderer.DrawText(g, info, small, new Rectangle(left, (int)(by + bh + 4 * k), Math.Max(10, textRight - left), small.Height + 2),
-                d.IsError ? Theme.Red : Theme.Muted, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | InBuffer);
+                d.IsFailed ? Theme.Red : Theme.Muted, TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | InBuffer);
 
             // buttons
             var acts = Buttons(d);
@@ -337,7 +340,7 @@ namespace Dl
             hover = index; hoverButton = button;
             if (hover >= 0 && hover < Items.Count) Invalidate(GetItemRectangle(hover));
             var d = RowAt(index);
-            string t = d != null && button >= 0 ? ButtonTip(Buttons(d)[button]) : d != null && d.IsError ? Download.FailureLine(d.ErrorCode, d.ErrorMessage) : "";
+            string t = d != null && button >= 0 ? ButtonTip(Buttons(d)[button]) : d != null && d.IsFailed ? Download.FailureLine(d.ErrorCode, d.ErrorMessage) : "";
             tip.SetToolTip(this, t);
             Cursor = button >= 0 ? Cursors.Hand : Cursors.Default;
         }
@@ -400,7 +403,7 @@ namespace Dl
             add("Show in folder", "folder", true);
             add("Pause", "pause", d.IsActive && !d.IsSeeding || d.IsWaiting);
             add("Resume", "resume", d.IsPaused);
-            add("Try again", "retry", (d.IsError || d.IsRemoved) && (d.Uris.Count > 0 || d.IsTorrent));
+            add("Try again", "retry", (d.IsFailed || d.IsRemoved) && (d.Uris.Count > 0 || d.IsTorrent));
             if (d.IsWaiting || d.IsPaused)
             {
                 menu.Items.Add(new ToolStripSeparator());

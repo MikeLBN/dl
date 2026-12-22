@@ -141,6 +141,11 @@ namespace Dl
         public static bool GetBool(string key, bool def) { return Get(key, def ? "1" : "0") == "1"; }
 
         public static int GetInt(string key, int def) { int v; return int.TryParse(Get(key, def.ToString()), out v) ? v : def; }
+        public static double GetDouble(string key, double def)
+        {
+            double v;
+            return double.TryParse(Get(key, "").Replace(',', '.'), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) ? v : def;
+        }
 
         public static void Set(string key, string value)
         {
@@ -249,6 +254,20 @@ namespace Dl
             if (secs >= 0.5 && fetched > 0) line += " at " + Size(fetched / secs) + "/s average";
             return line;
         }
+
+        /// <summary>A speed the user typed, in KB/s: "500" with KB/s, "2.5" or "2,5" with MB/s. -1 when it isn't a number above 0.</summary>
+        public static long ParseSpeedKB(string text, bool megabytes)
+        {
+            double v;
+            string t = (text ?? "").Trim().Replace(',', '.');
+            if (!double.TryParse(t, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out v) || v <= 0 || double.IsInfinity(v)) return -1;
+            double kb = megabytes ? v * 1024 : v;
+            if (kb < 1 || kb > 100L * 1024 * 1024) return -1;
+            return (long)Math.Round(kb);
+        }
+
+        /// <summary>"2.5 MB/s" for a limit in KB/s.</summary>
+        public static string Speed(long kb) { return Size(kb * 1024.0) + "/s"; }
 
         public static string Eta(double sec)
         {

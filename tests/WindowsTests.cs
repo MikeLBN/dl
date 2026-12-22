@@ -249,6 +249,20 @@ static partial class Tests
         }
     }
 
+    static void SeedOptionsTest()
+    {
+        var d = new Aria2Daemon();
+        try
+        {
+            d.Start(new DaemonOptions { Dir = dataDir, Seed = true, SeedRatio = 1.5, SeedMinutes = 120, UpLimitKB = 512, Existing = "ask" });
+            Check(d.Version.Length > 0, "aria2: starts with seeding limits, an upload limit and ask-for-existing-files");
+            d.Rpc.ChangeGlobalOption(new DaemonOptions { Seed = true }.Global());
+            Check(true, "aria2: takes the seeding settings while running");
+        }
+        catch (Exception ex) { Check(false, "aria2: seeding options - " + ex.Message); }
+        finally { d.Stop(); }
+    }
+
     // ------------------------------------------------------------------ dl's Core (what the windows use)
     static void CoreTests()
     {
@@ -273,6 +287,28 @@ static partial class Tests
                 Check(ev.Any(e => e.Kind == LogKind.Ok && e.Text.StartsWith("Downloaded report final.pdf")), "core: log says it was downloaded");
                 var quick = Core.Last.Stopped.First(x => x.IsComplete);
                 Check(Core.StatsLine(quick).StartsWith("Downloaded 500 KB in "), "core: a quick download gets its stats too  [" + Core.StatsLine(quick) + "]");
+
+                // the same file again, with Settings > "When a file with the same name exists" on skip, then ask
+                long before = new FileInfo(Path.Combine(dir, "report final.pdf")).Length;
+                Settings.Set("Existing", "skip"); Core.ApplySettings();
+                Thread.Sleep(500);
+                Core.Add(new[] { new LinkItem(LinkKind.Uri, srv.Url("/files/report%20final.pdf")) }, new Core.AddOptions());
+                Check(Until(() => Core.Last.Stopped.Any(x => x.IsSkipped), 20), "existing file, skip: the download is skipped");
+                Check(!File.Exists(Path.Combine(dir, "report final.1.pdf")) && new FileInfo(Path.Combine(dir, "report final.pdf")).Length == before, "existing file, skip: the file there is untouched, no copy made");
+                Check(Until(() => { int f3 = from; return Core.EventsFrom(ref f3).Any(e => e.Text.StartsWith("Skipped report final.pdf")); }, 5), "existing file, skip: the log says it was skipped");
+                Core.Forget(Core.Last.Stopped.First(x => x.IsSkipped));
+                Check(Until(() => !Core.Last.Stopped.Any(x => x.IsSkipped), 10) && File.Exists(Path.Combine(dir, "report final.pdf")), "existing file, skip: removing the row keeps the file");
+                Settings.Set("Existing", "ask"); Core.ApplySettings();
+                Thread.Sleep(500);
+                Core.Add(new[] { new LinkItem(LinkKind.Uri, srv.Url("/files/report%20final.pdf")) }, new Core.AddOptions());
+                Check(Until(() => Core.AsksWaiting > 0, 20), "existing file, ask: dl asks");
+                var ask = Core.NextAsk();
+                Check(ask != null && Core.IsAsking(ask.Gid), "existing file, ask: the row waits for the answer");
+                Core.Resolve(ask, "rename", false);
+                Check(Until(() => File.Exists(Path.Combine(dir, "report final.1.pdf")), 20) && SameFile(Path.Combine(dir, "report final.1.pdf"), one), "existing file, ask, keep both: the new one is saved as report final.1.pdf");
+                Settings.Set("Existing", "rename"); Core.ApplySettings();
+                Core.ClearFinished();
+                Thread.Sleep(800);
 
                 // a download that takes a few seconds: its row and its log line say how long it took and the average speed
                 Core.Add(new[] { new LinkItem(LinkKind.Uri, srv.Url("/slow/timed.bin")) }, new Core.AddOptions());
@@ -501,6 +537,18 @@ static partial class Tests
         Shot(new CloseDialog(3), "close-" + suffix);
         Shot(new Aria2Form(), "aria2-" + suffix);
         Shot(new UninstallDialog(), "uninstall-" + suffix);
+
+        var sl = new SpeedLimitDropdown(700, "No speed limit", "Download speed limit");
+        Check(sl.SelectedText == "Limit 700 KB/s" && sl.Count == 1 + SpeedLimitDropdown.Presets.Length + 2, "speed limit: a typed limit shows in the list, with Custom… last");
+        sl.KB = 1024;
+        Check(sl.SelectedText == "Limit 1.0 MB/s" && sl.Count == 1 + SpeedLimitDropdown.Presets.Length + 1, "speed limit: a preset needs no extra line");
+        sl.Dispose();
+        var prompt = new SpeedPrompt("Download speed limit", 2560);
+        Shot(prompt, "speed-prompt-" + suffix);
+        Shot(new ExistsDialog("ubuntu-24.04.1-desktop-amd64.iso", @"C:\Users\you\Downloads", 2), "exists-" + suffix);
+        Settings.SetBool("Seed", true);
+        Shot(new SettingsForm(), "settings-seeding-" + suffix);
+        Settings.SetBool("Seed", false);
 
         var rmain = new MainForm();
         rmain.ShowForTest(SampleSnapshot(1));

@@ -257,7 +257,7 @@ namespace Dl
     /// <summary>Windows 11 dropdown: shows the choice and a chevron; opens a menu with the options.</summary>
     public class FluentDropdown : Control
     {
-        readonly string[] items;
+        string[] items;
         int index;
         bool hover;
         public event EventHandler SelectedIndexChanged;
@@ -269,6 +269,16 @@ namespace Dl
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             TabStop = true;
         }
+        /// <summary>New choices, without raising SelectedIndexChanged.</summary>
+        public void SetItems(string[] newItems, int selected)
+        {
+            items = newItems;
+            index = Math.Max(0, Math.Min(items.Length - 1, selected));
+            Invalidate();
+        }
+        public int Count { get { return items.Length; } }
+        public string SelectedText { get { return items.Length > 0 ? items[index] : ""; } }
+
         public int SelectedIndex
         {
             get { return index; }

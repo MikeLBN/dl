@@ -22,7 +22,7 @@ namespace Dl
         LogView log;
         FluentButton addBtn, pauseBtn, folderBtn, closeBtn;
         ToggleSwitch closeOnDoneBox, onTopBox;
-        FluentDropdown limitBox;
+        SpeedLimitDropdown limitBox;
         TableLayoutPanel root;
         FlowLayoutPanel toggles, footerButtons;
         readonly ToolTip tip = new ToolTip();
@@ -36,8 +36,6 @@ namespace Dl
         double closeAt = -1;
         readonly Stopwatch clock = Stopwatch.StartNew();
 
-        public static readonly long[] Limits = { 0, 256, 512, 1024, 2048, 5120, 10240, 20480, 51200 };
-        public static string LimitName(long kb) { return kb <= 0 ? "No speed limit" : "Limit " + Util.Size(kb * 1024.0) + "/s"; }
 
         public MainForm()
         {
@@ -78,7 +76,7 @@ namespace Dl
 
             // overall card
             var card = new Card { Dock = DockStyle.Fill };
-            var statusRow = new Panel { Dock = DockStyle.Top, Height = 24, BackColor = Theme.Card };
+            var statusRow = new Panel { Dock = DockStyle.Top, Height = 26, BackColor = Theme.Card };
             speedLbl = new Label { Dock = DockStyle.Right, AutoSize = true, Font = Theme.Semi(9.75f), TextAlign = ContentAlignment.MiddleRight, Padding = new Padding(12, 4, 0, 0), UseMnemonic = false, ForeColor = Theme.AccentColor };
             statusLbl = new LineLabel(Theme.UI(9.75f), Theme.Muted, 24) { Dock = DockStyle.Fill };
             statusRow.Controls.Add(statusLbl); statusRow.Controls.Add(speedLbl);
@@ -116,11 +114,7 @@ namespace Dl
             toggles = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, FlowDirection = FlowDirection.LeftToRight, Padding = new Padding(0, 8, 0, 4), Margin = new Padding(0), BackColor = Theme.Back };
             closeOnDoneBox = new ToggleSwitch("Close when done", Settings.GetBool("CloseOnDone", false)) { AutoSize = true, Margin = new Padding(2, 4, 26, 0), ForeColor = Theme.Text };
             onTopBox = new ToggleSwitch("Keep on top", Settings.GetBool("OnTop", false)) { AutoSize = true, Margin = new Padding(0, 4, 26, 0), ForeColor = Theme.Text };
-            long lim = Settings.GetInt("LimitKB", 0);
-            int li = Array.IndexOf(Limits, lim);
-            var names = Limits.Select(LimitName).ToList();
-            if (li < 0) { names.Add(LimitName(lim)); li = names.Count - 1; }
-            limitBox = new FluentDropdown(names.ToArray(), li) { Margin = new Padding(0) };
+            limitBox = new SpeedLimitDropdown(Settings.GetInt("LimitKB", 0), "No speed limit", "Download speed limit") { Margin = new Padding(0) };
             toggles.Controls.Add(closeOnDoneBox); toggles.Controls.Add(onTopBox); toggles.Controls.Add(limitBox);
             root.Controls.Add(toggles, 0, 4);
 
@@ -148,11 +142,7 @@ namespace Dl
                 if (!closeOnDoneBox.Checked && closeAt >= 0) { closeAt = -1; resultLbl.Text = ""; }
             };
             onTopBox.CheckedChanged += (s, e) => { TopMost = onTopBox.Checked; Settings.SetBool("OnTop", onTopBox.Checked); };
-            limitBox.SelectedIndexChanged += (s, e) =>
-            {
-                long kb = limitBox.SelectedIndex < Limits.Length ? Limits[limitBox.SelectedIndex] : lim;
-                Core.SetLimit(kb);
-            };
+            limitBox.LimitChanged += (s, e) => Core.SetLimit(limitBox.KB);
             limitBox.Size = new Size(Math.Max(160, limitBox.GetPreferredSize(Size.Empty).Width), limitBox.GetPreferredSize(Size.Empty).Height);
             addBtn.Click += (s, e) => { if (Core.Missing) DlContext.Current.SetUpAria2(); else DlContext.Current.ShowShelf(null); };
             pauseBtn.Click += (s, e) =>
@@ -203,7 +193,13 @@ namespace Dl
             base.OnFormClosing(e);
         }
 
-        protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (Visible) Tick(); }
+        protected override void OnVisibleChanged(EventArgs e)
+        {
+            base.OnVisibleChanged(e);
+            if (!Visible) return;
+            limitBox.KB = Settings.GetInt("LimitKB", 0);   // Settings may have changed it while this window was hidden
+            Tick();
+        }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
@@ -323,7 +319,7 @@ namespace Dl
             int finished = s.Stopped.Count;
             clearLink.Visible = finished > 0;
 
-            int running = s.Running, queued = s.Queued, paused = s.PausedCount, failed = s.Stopped.Count(d => d.IsError);
+            int running = s.Running, queued = s.Queued, paused = s.PausedCount, failed = s.Stopped.Count(d => d.IsFailed), skipped = s.Stopped.Count(d => d.IsSkipped);
             bool busy = running + queued > 0;
             long done, total; int unknown;
             Core.Progress(s, out done, out total, out unknown);
@@ -374,7 +370,7 @@ namespace Dl
             if (!busy && rows.Count > 0 && paused == 0)
             {
                 int files; long fetched; double secs;
-                string count = Fmt.Count(s.Stopped.Count(d => d.IsComplete && !d.IsMetadata), "file downloaded", "files downloaded") + (failed > 0 ? ", " + failed + " failed" : "");
+                string count = Fmt.Count(s.Stopped.Count(d => d.IsComplete && !d.IsMetadata), "file downloaded", "files downloaded") + (skipped > 0 ? ", " + skipped + " skipped (already there)" : "") + (failed > 0 ? ", " + failed + " failed" : "");
                 // the queue's total once it has finished, like rc: "3 files downloaded: 6.20 GB in 2 min 05 s at 50.8 MB/s average"
                 if (Core.BatchStats(s, out files, out fetched, out secs))
                 {

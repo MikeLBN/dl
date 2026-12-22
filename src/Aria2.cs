@@ -232,6 +232,10 @@ namespace Dl
         public bool IsPaused { get { return Status == "paused"; } }
         public bool IsComplete { get { return Status == "complete"; } }
         public bool IsError { get { return Status == "error"; } }
+        /// <summary>Not downloaded because a file with its name was already there (Settings: skip, or ask and the answer was skip).</summary>
+        public bool IsSkipped { get { return IsError && ErrorCode == "13"; } }
+        /// <summary>Failed for a real reason (a skipped file isn't a failure).</summary>
+        public bool IsFailed { get { return IsError && !IsSkipped; } }
         public bool IsRemoved { get { return Status == "removed"; } }
         /// <summary>A finished torrent that is still sharing (uploading) its pieces.</summary>
         public bool IsSeeding { get { return IsActive && IsTorrent && Seeder && !IsMetadata; } }
@@ -365,8 +369,12 @@ namespace Dl
         public string Dir = "";
         public int MaxDownloads = 3, Connections = 8;
         public long LimitKB;                 // overall download limit, KB/s, 0 = none
-        public bool Replace;                 // an existing file: replace it (else the new one is renamed file.1.ext)
+        public string Existing = "rename";   // an existing file: rename (keep both, the new one is file.1.ext) | replace | skip | ask
+        public bool Replace { get { return Existing == "replace"; } set { Existing = value ? "replace" : "rename"; } }
         public bool Seed;                    // keep seeding torrents after they finish
+        public double SeedRatio;             // stop seeding at this share ratio (0 = no ratio limit)
+        public int SeedMinutes;              // stop seeding after this many minutes (0 = no time limit)
+        public long UpLimitKB;               // overall upload limit, KB/s, 0 = none
         public bool ResumeOnStart = true;    // unfinished downloads from last time start again by themselves
         public string Extra = "";            // more aria2 options, as typed in Settings
         public bool NoIPv6;                  // connect over IPv4 only
@@ -379,8 +387,11 @@ namespace Dl
                 MaxDownloads = Math.Max(1, Math.Min(20, Settings.GetInt("MaxDownloads", 3))),
                 Connections = Math.Max(1, Math.Min(16, Settings.GetInt("Connections", 8))),
                 LimitKB = Math.Max(0, Settings.GetInt("LimitKB", 0)),
-                Replace = Settings.Get("Existing", "rename") == "replace",
+                Existing = Settings.Get("Existing", "rename"),
                 Seed = Settings.GetBool("Seed", false),
+                SeedRatio = Math.Max(0, Settings.GetDouble("SeedRatio", 0)),
+                SeedMinutes = Math.Max(0, Settings.GetInt("SeedMinutes", 0)),
+                UpLimitKB = Math.Max(0, Settings.GetInt("UpLimitKB", 0)),
                 ResumeOnStart = Settings.GetBool("ResumeOnStart", true),
                 Extra = Settings.Get("Aria2Extra", ""),
                 NoIPv6 = Network.UseIPv4Only(Settings.Get("IPv6", "auto"))
@@ -407,11 +418,18 @@ namespace Dl
                 { "split", Connections.ToString() },
                 { "max-connection-per-server", Connections.ToString() },
                 { "max-overall-download-limit", LimitKB > 0 ? LimitKB + "K" : "0" },
-                { "auto-file-renaming", Replace ? "false" : "true" },
-                { "allow-overwrite", Replace ? "true" : "false" },
-                { "seed-time", Seed ? "-1" : "0" },
+                { "max-overall-upload-limit", UpLimitKB > 0 ? UpLimitKB + "K" : "0" },
+                { "auto-file-renaming", Existing == "rename" ? "true" : "false" },
+                { "allow-overwrite", Existing == "replace" ? "true" : "false" },
+                { "seed-time", SeedTime },
+                { "seed-ratio", SeedRatioText },
             };
         }
+
+        /// <summary>aria2's seed-time: 0 = don't seed; no time limit = a very long time (aria2 has no "forever" value for it).</summary>
+        public string SeedTime { get { return !Seed ? "0" : SeedMinutes > 0 ? SeedMinutes.ToString() : "5256000"; } }
+        /// <summary>aria2's seed-ratio: 0.0 = seed whatever the ratio.</summary>
+        public string SeedRatioText { get { return (Seed && SeedRatio > 0 ? SeedRatio : 0.0).ToString("0.0#", System.Globalization.CultureInfo.InvariantCulture); } }
     }
 
     /// <summary>Whether this PC can reach IPv6 addresses. aria2 tries a server's IPv6 address when it has one; without an IPv6
@@ -500,8 +518,9 @@ namespace Dl
                 "--max-concurrent-downloads=" + o.MaxDownloads,
                 "--split=" + o.Connections, "--max-connection-per-server=" + o.Connections, "--min-split-size=1M",
                 "--max-overall-download-limit=" + (o.LimitKB > 0 ? o.LimitKB + "K" : "0"),
-                "--auto-file-renaming=" + (o.Replace ? "false" : "true"), "--allow-overwrite=" + (o.Replace ? "true" : "false"),
-                "--seed-time=" + (o.Seed ? "-1" : "0"),
+                "--auto-file-renaming=" + (o.Existing == "rename" ? "true" : "false"), "--allow-overwrite=" + (o.Existing == "replace" ? "true" : "false"),
+                "--seed-time=" + o.SeedTime, "--seed-ratio=" + o.SeedRatioText,
+                "--max-overall-upload-limit=" + (o.UpLimitKB > 0 ? o.UpLimitKB + "K" : "0"),
                 "--content-disposition-default-utf8=true",
                 // a dropped or slow connection gets more tries before the download counts as failed
                 "--max-tries=8", "--retry-wait=5", "--connect-timeout=30", "--timeout=60",

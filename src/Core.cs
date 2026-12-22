@@ -291,6 +291,7 @@ namespace Dl
                     Event(LogKind.Info, "Got the torrent's details for " + d.Name + " - its files download next");
                 else if (d.IsSeeding && !old.IsSeeding)
                     Event(LogKind.Ok, FinishedLine(d, " - now seeding (sharing it with others)"));
+                else if (d.IsSkipped) Existing(d);
                 else if (d.IsError)
                 {
                     Event(LogKind.Err, d.Name + ": " + Download.FailureLine(d.ErrorCode, d.ErrorMessage));
@@ -498,7 +499,7 @@ namespace Dl
                 var r = WaitReady(); if (r == null) return;
                 if (d.IsSeeding) { try { r.Remove(d.Gid); } catch { } Thread.Sleep(300); Event(LogKind.Info, "Stopped seeding " + d.Name + " - the files stay"); }
                 try { r.RemoveResult(d.Gid); } catch { }
-                if (d.IsError) DeletePartial(d);
+                if (d.IsFailed) DeletePartial(d);   // never for a skipped one: the file there isn't ours
             });
         }
 
@@ -513,17 +514,58 @@ namespace Dl
 
         /// <summary>Downloads a failed one again: the same link into the same folder under the same name.
         /// aria2 continues from what's already there when the server allows it.</summary>
-        public static void Retry(Download d)
+        public static void Retry(Download d) { Retry(d, null); }
+
+        static void Retry(Download d, string option, string value = null)
         {
             LinkItem src;
             if (!sources.TryGetValue(d.Gid, out src)) src = d.Uris.Count > 0 ? new LinkItem(LinkKind.Uri, d.Uris[0]) : null;
             if (src == null) { Event(LogKind.Warn, "dl doesn't know where " + d.Name + " came from, so it can't try again. Add the link again."); return; }
             AddOptions was;
-            var opt = addedWith.TryGetValue(d.Gid, out was) ? new AddOptions { Connections = was.Connections, Options = was.Options } : new AddOptions();
+            var opt = addedWith.TryGetValue(d.Gid, out was) ? new AddOptions { Connections = was.Connections, Options = new List<KeyValuePair<string, string>>(was.Options) } : new AddOptions();
+            if (option != null) opt.Options.Add(new KeyValuePair<string, string>(option, value));
             opt.Dir = d.Dir.Replace('/', '\\');
             if (!d.IsTorrent && d.Paths.Count == 1) opt.Out = Util.Leaf(d.Paths[0]);
             Post(() => { var r = WaitReady(); if (r != null) try { r.RemoveResult(d.Gid); } catch { } });
             Add(new[] { src }, opt);
+        }
+
+        // ------------------------------------------------------------------ a file with the same name is already there
+        static readonly ConcurrentQueue<Download> asks = new ConcurrentQueue<Download>();
+        static readonly ConcurrentDictionary<string, bool> asking = new ConcurrentDictionary<string, bool>();
+        static volatile string existingForAll;   // "Do the same for the others" until dl closes
+
+        /// <summary>aria2 didn't download it because the file is already there (Settings: skip or ask): skip it, or ask.</summary>
+        static void Existing(Download d)
+        {
+            string mode = existingForAll ?? Settings.Get("Existing", "rename");
+            string dir = d.Dir.Replace('/', '\\');
+            if (mode == "ask")
+            {
+                if (!asking.TryAdd(d.Gid, true)) return;
+                asks.Enqueue(d);
+                Event(LogKind.Info, d.Name + " is already in " + dir + " - dl asks what to do");
+            }
+            else if (mode == "replace" || mode == "rename") Resolve(d, mode, false);
+            else Event(LogKind.Info, "Skipped " + d.Name + ": it's already in " + dir);
+        }
+
+        /// <summary>The next file to ask about (the windows ask one at a time), or null.</summary>
+        public static Download NextAsk() { Download d; return asks.TryDequeue(out d) ? d : null; }
+        public static int AsksWaiting { get { return asks.Count; } }
+        public static bool IsAsking(string gid) { return gid != null && asking.ContainsKey(gid); }
+
+        /// <summary>The answer for a file that's already there: replace it, keep both (the new one gets a number), or skip.</summary>
+        public static void Resolve(Download d, string choice, bool forAll)
+        {
+            bool was;
+            asking.TryRemove(d.Gid, out was);
+            if (forAll) existingForAll = choice;
+            string dir = d.Dir.Replace('/', '\\');
+            if (choice == "replace") { Event(LogKind.Info, "Downloading " + d.Name + " again, over the file in " + dir); Retry(d, "allow-overwrite", "true"); }
+            else if (choice == "rename") { Event(LogKind.Info, "Downloading " + d.Name + " again under a numbered name, keeping the file in " + dir); Retry(d, "auto-file-renaming", "true"); }
+            else Event(LogKind.Info, "Skipped " + d.Name + ": it's already in " + dir);
+            if (forAll) { Download next; while (asks.TryDequeue(out next)) Resolve(next, choice, false); }
         }
 
         /// <summary>Settings were saved: aria2 takes the new values for the queue, speed limit and new downloads at once.</summary>
@@ -547,5 +589,8 @@ namespace Dl
                 Event(LogKind.Info, kb > 0 ? "Speed limit: " + Util.Size(kb * 1024.0) + "/s" : "No speed limit");
             });
         }
+
+        /// <summary>For tests: the existing-file choice for the rest of this run.</summary>
+        public static void ResetExistingForAll() { existingForAll = null; }
     }
 }

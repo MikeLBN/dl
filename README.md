@@ -106,7 +106,7 @@ The x on a row takes a link off; **Clear** empties the shelf. **Keep on top** ke
 - **Right-click** a row: open, show in folder, pause, resume, try again, **move to the top / up / down / to the end of the queue**, copy link, cancel
 - **Drop links on the window or press Ctrl+V** to download them straight away
 - **Pause all / Resume all**, **Open folder**, **Settings**, **Clear finished**
-- **Speed limit** right in the window (no limit, 256 KB/s … 50 MB/s), **Close when done**, **Keep on top**
+- **Speed limit** right in the window: no limit, 256 KB/s … 50 MB/s, or **Custom…** to type your own (KB/s or MB/s). **Close when done**, **Keep on top**
 - **The log** says what happened in plain words: added, downloaded (folder, size, time and average speed), failed and why (*The file wasn't found on the server*, *There isn't enough free disk space*…, with aria2's own message too)
 - **Floating progress widget:** while something downloads and no dl window is in front, a small circle floats above other windows: the thick inner ring is everything together, the thin outer ring the fastest download, the speed is in the middle (yellow when paused). Hover for details, click to open the downloads, drag to move it - it remembers the spot
 - **Closing the window while downloading** asks: keep downloading in the background (the circle shows it), or quit - the queue is saved and unfinished downloads continue the next time dl starts. Settings can make it always do one of them
@@ -139,8 +139,8 @@ Examples: `dl -opt max-download-limit=2M <link>`, `dl -opt header="Cookie: a=b" 
 
 `dl -settings`, or **Settings** in either window:
 
-- **Downloads** - folder (default: your Windows Downloads folder), downloads at once (1-10, default 3; the rest wait in the queue), connections per download (1-16, default 8), speed limit, what to do when a file with the same name exists (keep both - the new one becomes `file.1.ext` - or replace it), **IPv6** (automatic, always, or never - IPv4 only), continue unfinished downloads when dl starts, keep the PC awake while downloading
-- **Torrents** - keep seeding after a torrent finishes (off: stop as soon as it's downloaded)
+- **Downloads** - folder (default: your Windows Downloads folder), downloads at once (1-10, default 3; the rest wait in the queue), connections per download (1-16, default 8), speed limit (presets or your own), what to do when a file with the same name exists (keep both - the new one becomes `file.1.ext` -, replace it, skip it, or **ask each time**: replace, keep both or skip, optionally for every such file until dl closes; a skipped download shows as *Skipped*, not failed), **IPv6** (automatic, always, or never - IPv4 only), continue unfinished downloads when dl starts, keep the PC awake while downloading
+- **Torrents** - keep seeding after a torrent finishes (off: stop as soon as it's downloaded). With seeding on: stop at a share ratio, stop after a time (whichever comes first), and an upload speed limit (presets or your own)
 - **Window** - theme (same as Windows, light, dark), close when done, keep on top, floating progress widget, what closing the window while downloading does
 - **aria2** - which aria2c.exe dl uses (empty: find it), **Get from GitHub**, and extra aria2 options for every download (for example `--user-agent=...` or `--all-proxy=...`)
 - **Portable** - keep everything next to dl.exe instead of in your user profile

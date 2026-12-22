@@ -224,13 +224,33 @@ namespace Dl
                 if (s.Ok) everReady = true;
                 // no aria2c.exe yet: offer to get one, once per start (the downloads window has a button for later)
                 if (Core.Missing && !askedAria2 && modal == 0 && front != null) { askedAria2 = true; SetUpAria2(); return; }
+                // a file with the same name is already there (Settings: ask each time): one question at a time
+                if (modal == 0 && Core.AsksWaiting > 0) { AskExisting(); return; }
                 UpdateWidget(s);
                 // in the background with nothing left to do: quit
-                if (front == null && modal == 0 && everReady && clock.Elapsed.TotalSeconds > 5 && !KeepRunning(s)) Quit();
+                if (front == null && modal == 0 && everReady && clock.Elapsed.TotalSeconds > 5 && !KeepRunning(s) && Core.AsksWaiting == 0) Quit();
                 if (front == null && modal == 0 && Core.StartError != null && !Core.Missing) Quit();
                 if (front == null && modal == 0 && Core.Missing && askedAria2) Quit();
             }
             catch (Exception ex) { Log.Write("warn", "tick: " + ex.Message); }
+        }
+
+        void AskExisting()
+        {
+            var d = Core.NextAsk();
+            if (d == null) return;
+            modal++;
+            try
+            {
+                using (var f = new ExistsDialog(d.Name, d.Dir.Replace('/', '\\'), Core.AsksWaiting))
+                {
+                    var owner = front != null && front.Visible ? front : null;
+                    f.StartPosition = owner != null ? FormStartPosition.CenterParent : FormStartPosition.CenterScreen;
+                    f.ShowDialog(owner);
+                    Core.Resolve(d, f.Choice, f.ForAll);
+                }
+            }
+            finally { modal--; }
         }
 
         void UpdateWidget(Snapshot s)
