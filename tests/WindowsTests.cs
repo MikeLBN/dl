@@ -310,6 +310,18 @@ static partial class Tests
                 Core.ClearFinished();
                 Thread.Sleep(800);
 
+                // a waiting download's size is measured before it starts, so the total covers it
+                Check(Core.ProbeSize(srv.Url("/slow/c.bin"), null) == slow.Length, "size: the server tells the size of a waiting download (" + Core.ProbeSize(srv.Url("/slow/c.bin"), null) + ")");
+                Check(Core.ProbeSize(srv.Url("/nothing-here.bin"), null) < 0, "size: a missing file has no size");
+                srv.Files["/files/later.bin"] = RandomBytes(700 * 1024, 8);
+                Core.Add(new[] { new LinkItem(LinkKind.Uri, srv.Url("/files/later.bin")) }, new Core.AddOptions { Paused = true });
+                Check(Until(() => Core.Last.Waiting.Any(x => x.IsPaused && Core.SizeOf(x) == 700 * 1024), 15), "size: a paused download's size is measured and shown before it starts");
+                long pd, pt; int pu;
+                Core.Progress(Core.Last, out pd, out pt, out pu);
+                Check(pt >= 700 * 1024, "total: the paused download's size is in the total (" + Util.Size(pt) + ")");
+                Core.Cancel(Core.Last.Waiting.First(x => x.IsPaused && Core.SizeOf(x) == 700 * 1024));
+                Thread.Sleep(800);
+
                 // scheduled: outside its time it waits paused; inside it, it downloads
                 int nowMin = DateTime.Now.Hour * 60 + DateTime.Now.Minute;
                 Schedule.SetWindow(Schedule.Hhmm(nowMin + 120), Schedule.Hhmm(nowMin + 180));

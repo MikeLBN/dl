@@ -44,6 +44,7 @@ static partial class Tests
         Run("aria2 arguments", ArgumentTests);
         Run("rows", RowTests);
         Run("schedule", ScheduleTests);
+        Run("total progress", ProgressTests);
         Run("widget", WidgetLogicTests);
         Run("portable and finding aria2", PlaceTests);
         if (Environment.OSVersion.Platform == PlatformID.Win32NT)
@@ -329,6 +330,47 @@ static partial class Tests
         Check(f != null && f.Where == "chosen in Settings", "find aria2: a folder chosen in Settings works too");
         f = Aria2Locator.Find(Path.Combine(root, "gone.exe"), ex, data, new[] { pathDir });
         Check(f != null && f.Where == "next to dl.exe", "find aria2: a chosen file that's gone -> look elsewhere");
+    }
+
+    static void ProgressTests()
+    {
+        Schedule.Clear();
+        Core.NewBatchForTest();
+        long mb = 1048576;
+        var snap = new Snapshot { Ok = true };
+        snap.Active.Add(Http("p1", "active", 100 * mb, 50 * mb, mb, "D:/a.iso"));
+        snap.Waiting.Add(Http("p2", "waiting", 200 * mb, 0, 0, "D:/b.iso"));
+        var paused = Http("p3", "paused", 100 * mb, 0, 0, "D:/c.iso"); snap.Waiting.Add(paused);
+        var unknown = Http("p4", "waiting", 0, 0, 0, "D:/d.iso"); snap.Waiting.Add(unknown);
+        Core.Track(snap);
+        long done, total; int unk;
+        Core.Progress(snap, out done, out total, out unk);
+        Check(total == 400 * mb && done == 50 * mb && unk == 1, "total: running, waiting and paused all count; one has no size yet  (" + Util.Size(done) + " of " + Util.Size(total) + ", " + unk + " unknown)");
+        // something added midway: the total grows, the bar steps back
+        var late = Http("p5", "waiting", 100 * mb, 0, 0, "D:/e.iso"); snap.Waiting.Add(late);
+        Core.Track(snap);
+        Core.Progress(snap, out done, out total, out unk);
+        Check(total == 500 * mb, "total: a download added midway counts at once");
+        // finished, then taken off the list with Clear finished: still counted
+        snap.Active.Clear(); snap.Stopped.Add(Http("p1", "complete", 100 * mb, 100 * mb, 0, "D:/a.iso"));
+        Core.Track(snap);
+        snap.Stopped.Clear();
+        Core.Track(snap);
+        Core.Progress(snap, out done, out total, out unk);
+        Check(total == 500 * mb && done == 100 * mb, "total: a finished download still counts after Clear finished  (" + Util.Size(done) + " of " + Util.Size(total) + ")");
+        // failed: its part stays unfilled (like rc); skipped: doesn't count
+        var failed = Http("p2", "error", 200 * mb, 20 * mb, 0, "D:/b.iso"); failed.ErrorCode = "3";
+        snap.Waiting.RemoveAll(x => x.Gid == "p2"); snap.Stopped.Add(failed);
+        var skipped = Http("p6", "error", 50 * mb, 0, 0, "D:/f.iso"); skipped.ErrorCode = "13"; snap.Stopped.Add(skipped);
+        Core.Track(snap);
+        Core.Progress(snap, out done, out total, out unk);
+        Check(total == 500 * mb && done == 100 * mb, "total: a failed download leaves a gap, a skipped one doesn't count  (" + Util.Size(done) + " of " + Util.Size(total) + ")");
+        // scheduled for the night: not part of today's total until it starts
+        Schedule.Add(new[] { "p3" });
+        Core.Progress(snap, out done, out total, out unk);
+        Check(total == 400 * mb, "total: a scheduled download waiting for its time doesn't count");
+        Schedule.Clear();
+        Core.NewBatchForTest();
     }
 
     static void ScheduleTests()

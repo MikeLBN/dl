@@ -7,6 +7,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Threading;
 
 namespace Dl
@@ -114,7 +115,7 @@ namespace Dl
                     // whatever finishes belongs to the batch, also a quick one that never showed as downloading
                     lock (batch)
                     {
-                        if (idleSince >= 0 && t - idleSince > 10) { batch.Clear(); batchActive = 0; batchStarted = false; BatchNumber++; idleSince = t; }
+                        if (idleSince >= 0 && t - idleSince > 10) { NewBatch(); idleSince = t; }
                         batch.Add(d.Gid);
                     }
                 }
@@ -278,6 +279,7 @@ namespace Dl
                     t => Event(LogKind.Info, t));
                 before = now;
                 TrackBatch(s);
+                StartProbes(s);
                 last = s;
                 // also while scheduled downloads wait for their time: a sleeping PC wouldn't start them
                 Native.KeepAwake((s.Running > 0 || Schedule.Waiting(s) > 0) && Settings.GetBool("KeepAwake", true));
@@ -329,35 +331,153 @@ namespace Dl
             double t = clock.Elapsed.TotalSeconds;
             lock (batch)
             {
-                bool busy = s.Unfinished > 0;
+                // scheduled downloads waiting for the night don't keep the day's batch going
+                bool busy = s.Unfinished - Schedule.Waiting(s) > 0;
                 if (busy)
                 {
                     // a new batch when work starts again more than 10 s after everything had finished
-                    if (idleSince >= 0 && t - idleSince > 10) { batch.Clear(); batchActive = 0; batchStarted = false; BatchNumber++; }
+                    if (idleSince >= 0 && t - idleSince > 10) NewBatch();
                     idleSince = -1;
                     foreach (var d in s.All) if (d.Unfinished || d.IsSeeding) batch.Add(d.Gid);
                 }
                 else if (idleSince < 0) idleSince = t;
+                // what's done (or failed) stays counted, even after Clear finished takes it off the list
+                foreach (var d in s.All)
+                    if (batch.Contains(d.Gid) && !d.IsMetadata && (d.IsComplete || d.IsSeeding || d.IsFailed || d.IsRemoved))
+                    {
+                        long size = SizeOf(d);
+                        if (size > 0) ended[d.Gid] = new KeyValuePair<long, bool>(size, d.IsComplete || d.IsSeeding);
+                    }
             }
         }
+
+        static void NewBatch() { batch.Clear(); ended.Clear(); batchActive = 0; batchStarted = false; BatchNumber++; }
+
+        // downloads of this batch that ended: size, and whether it was downloaded (false: failed or canceled, its part stays a gap)
+        static readonly Dictionary<string, KeyValuePair<long, bool>> ended = new Dictionary<string, KeyValuePair<long, bool>>();
 
         /// <summary>For tests: count a reading into the batch as the reading loop does.</summary>
         public static void Track(Snapshot s) { TrackBatch(s); }
 
-        /// <summary>Overall progress of this batch: bytes done and bytes in all, and how many have no size yet.</summary>
+        /// <summary>For tests: start over with an empty batch.</summary>
+        public static void NewBatchForTest() { lock (batch) { NewBatch(); idleSince = -1; } }
+
+        /// <summary>Overall progress of this batch, the whole queue: what's downloading, what waits (with the size dl measured for it
+        /// before it starts), what's paused, what finished (even after Clear finished). Failed and canceled downloads keep their
+        /// part unfilled, like rc. Scheduled downloads waiting for their time and skipped ones (already there) don't count.
+        /// unknown: how many have no size yet (a magnet before it has the torrent's details, a server that doesn't say).</summary>
         public static void Progress(Snapshot s, out long done, out long total, out int unknown)
         {
             done = total = 0; unknown = 0;
             lock (batch)
             {
+                var seen = new HashSet<string>();
                 foreach (var d in s.All)
                 {
                     if (!batch.Contains(d.Gid) || (d.IsMetadata && d.FollowedBy.Count > 0)) continue;
-                    if (d.IsError || d.IsRemoved) continue;
-                    if (d.Total <= 0) { if (!d.IsComplete) unknown++; continue; }
-                    total += d.Total; done += Math.Min(d.Done, d.Total);
+                    seen.Add(d.Gid);
+                    if (d.IsSkipped) continue;
+                    if (d.IsPaused && Schedule.Has(d.Gid)) continue;
+                    long size = SizeOf(d);
+                    if (size <= 0) { if (!d.IsComplete && !d.IsFailed && !d.IsRemoved) unknown++; continue; }
+                    total += size;
+                    if (d.IsFailed || d.IsRemoved) continue;
+                    done += d.IsComplete || d.IsSeeding ? size : Math.Min(d.Done, size);
+                }
+                foreach (var e in ended)
+                {
+                    if (seen.Contains(e.Key) || !batch.Contains(e.Key)) continue;
+                    total += e.Value.Key;
+                    if (e.Value.Value) done += e.Value.Key;
                 }
             }
+        }
+
+        // ------------------------------------------------------------------ sizes of waiting downloads (aria2 only knows once it starts)
+        static readonly ConcurrentDictionary<string, long> probed = new ConcurrentDictionary<string, long>();   // 0 = being measured, -1 = can't tell
+        static int probing;
+
+        /// <summary>A download's size: aria2's, or for one that hasn't started yet the size the server told dl. 0 = not known.</summary>
+        public static long SizeOf(Download d)
+        {
+            if (d.Total > 0) return d.Total;
+            long p;
+            return probed.TryGetValue(d.Gid, out p) && p > 0 ? p : 0;
+        }
+
+        /// <summary>Waiting downloads still being measured (the time left waits for them).</summary>
+        public static int Measuring(Snapshot s)
+        {
+            long p;
+            return s.All.Count(d => (d.IsWaiting || d.IsPaused) && d.Total <= 0 && probed.TryGetValue(d.Gid, out p) && p == 0);
+        }
+
+        /// <summary>Asks the servers of waiting downloads how big their files are, a few at a time, once each.</summary>
+        static void StartProbes(Snapshot s)
+        {
+            foreach (var d in s.All)
+            {
+                if (!(d.IsWaiting || d.IsPaused) || d.Total > 0 || d.IsTorrent || d.IsMetadata || d.Uris.Count == 0) continue;
+                if (Volatile.Read(ref probing) >= 3) return;
+                if (!probed.TryAdd(d.Gid, 0)) continue;
+                string gid = d.Gid, url = d.Uris[0];
+                AddOptions opt;
+                var extra = addedWith.TryGetValue(gid, out opt) ? opt.Options : new List<KeyValuePair<string, string>>();
+                Interlocked.Increment(ref probing);
+                ThreadPool.QueueUserWorkItem(x =>
+                {
+                    try { long n = ProbeSize(url, extra); probed[gid] = n > 0 ? n : -1; }
+                    catch { probed[gid] = -1; }
+                    finally { Interlocked.Decrement(ref probing); }
+                });
+            }
+        }
+
+        /// <summary>The size of the file at a link, from the server (HTTP HEAD, or the first byte's range; FTP SIZE). -1 if it doesn't say.</summary>
+        public static long ProbeSize(string url, IList<KeyValuePair<string, string>> options)
+        {
+            Uri u;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out u)) return -1;
+            if (u.Scheme == "ftp")
+            {
+                var f = (FtpWebRequest)WebRequest.Create(u);
+                f.Method = WebRequestMethods.Ftp.GetFileSize; f.Timeout = 15000; f.UsePassive = true;
+                if (string.IsNullOrEmpty(u.UserInfo)) f.Credentials = new NetworkCredential("anonymous", "anonymous@");
+                using (var r = (FtpWebResponse)f.GetResponse()) return r.ContentLength;
+            }
+            if (u.Scheme != "http" && u.Scheme != "https") return -1;
+            try { ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12; } catch { }
+            foreach (var method in new[] { "HEAD", "GET" })
+            {
+                try
+                {
+                    var q = (HttpWebRequest)WebRequest.Create(u);
+                    q.Method = method; q.Timeout = 15000; q.ReadWriteTimeout = 15000; q.AllowAutoRedirect = true;
+                    q.UserAgent = "aria2/" + (Daemon != null && Daemon.Version.Length > 0 ? Daemon.Version : "1.37.0");
+                    if (method == "GET") q.AddRange(0, 0);
+                    foreach (var o in options ?? new List<KeyValuePair<string, string>>())
+                    {
+                        if (o.Key == "user-agent") q.UserAgent = o.Value;
+                        else if (o.Key == "referer") q.Referer = o.Value;
+                        else if (o.Key == "header") { int c = o.Value.IndexOf(':'); if (c > 0) try { q.Headers[o.Value.Substring(0, c).Trim()] = o.Value.Substring(c + 1).Trim(); } catch { } }
+                    }
+                    using (var r = (HttpWebResponse)q.GetResponse())
+                    {
+                        if (method == "GET")
+                        {
+                            // "bytes 0-0/12345"
+                            string cr = r.Headers["Content-Range"] ?? "";
+                            int slash = cr.LastIndexOf('/');
+                            long n;
+                            if (slash > 0 && long.TryParse(cr.Substring(slash + 1), out n)) return n;
+                            return r.StatusCode == HttpStatusCode.OK && r.ContentLength > 1 ? r.ContentLength : -1;
+                        }
+                        if (r.ContentLength > 0) return r.ContentLength;
+                    }
+                }
+                catch (WebException) { }
+            }
+            return -1;
         }
 
         // ------------------------------------------------------------------ what the windows ask for

@@ -128,18 +128,21 @@ namespace Dl
             {
                 right = "Waiting";
                 parts.Add(d.Position <= 0 ? "Next in line" : Ordinal(d.Position + 1) + " in line");
-                if (d.Total > 0) parts.Add(d.Done > 0 ? Util.Size(d.Done) + " of " + Util.Size(d.Total) : Util.Size(d.Total));
+                long size = Core.SizeOf(d);
+                if (size > 0) parts.Add(d.Done > 0 ? Util.Size(d.Done) + " of " + Util.Size(size) : Util.Size(size));
             }
             else if (d.IsPaused && Schedule.Has(d.Gid))
             {
                 right = "Scheduled";
                 parts.Add("Starts at " + Schedule.Start + (Schedule.Stop.Length > 0 ? ", pauses at " + Schedule.Stop : ""));
-                if (d.Total > 0) parts.Add(d.Done > 0 ? Util.Size(d.Done) + " of " + Util.Size(d.Total) : Util.Size(d.Total));
+                long size = Core.SizeOf(d);
+                if (size > 0) parts.Add(d.Done > 0 ? Util.Size(d.Done) + " of " + Util.Size(size) : Util.Size(size));
             }
             else if (d.IsPaused)
             {
                 right = "Paused";
-                parts.Add(d.Total > 0 ? Util.Size(d.Done) + " of " + Util.Size(d.Total) : d.Done > 0 ? Util.Size(d.Done) : "Not started yet");
+                long size = Core.SizeOf(d);
+                parts.Add(size > 0 ? Util.Size(d.Done) + " of " + Util.Size(size) : d.Done > 0 ? Util.Size(d.Done) : "Not started yet");
             }
             else if (d.IsComplete)
             {

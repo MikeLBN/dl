@@ -101,7 +101,7 @@ The x on a row takes a link off; **Clear** empties the shelf. **Keep on top** ke
 
 ## The downloads window
 
-- **Overall progress** of everything you added, a **speed graph** that carries on from one download to the next, time left, taskbar progress
+- **Overall progress of the whole queue**: what's downloading, what waits and what's paused, so adding something steps the bar back. dl asks the servers of waiting downloads how big their files are before they start (the time left waits for that), and finished downloads stay counted after *Clear finished*. A failed or canceled download leaves its part unfilled; a skipped one and scheduled ones waiting for their time don't count; a magnet link counts once it has the torrent's details. Plus a **speed graph** that carries on from one download to the next, time left, taskbar progress, and the same total in the floating circle
 - **The queue:** running downloads first, then the waiting ones in their order (*Next in line*, *2nd in line*…), then finished ones. Each row has its name, a thin colored bar, size, speed, time left and connections, and two buttons:
   - pause / resume, and **x** to cancel (the part that's already downloaded is deleted - a finished file never is)
   - finished: its stats (*Downloaded 2.11 GB in 43 s at 50.2 MB/s average*), show in folder, and x to take it off the list (the file stays). The time starts when data first comes in (not while a torrent looks for peers) and doesn't count paused time

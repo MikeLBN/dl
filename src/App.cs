@@ -290,7 +290,8 @@ namespace Dl
 
         void UpdateWidget(Snapshot s)
         {
-            bool busy = s.Ok && s.Unfinished > 0;
+            // scheduled downloads waiting for the night don't bring up the circle (the icon by the clock shows them)
+            bool busy = s.Ok && s.Unfinished - Schedule.Waiting(s) > 0;
             bool show = ProgressWidget.Shows(ProgressWidget.IsOn, ProgressWidget.DlHasFocus(), busy);
             if (!show)
             {
@@ -305,7 +306,7 @@ namespace Dl
             long done, total; int unknown;
             Core.Progress(s, out done, out total, out unknown);
             var first = s.Active.Where(d => !d.IsSeeding && !d.IsMetadata).OrderByDescending(d => d.Speed).FirstOrDefault();
-            int running = s.Running, queued = s.Queued, paused = s.PausedCount;
+            int running = s.Running, queued = s.Queued, paused = s.PausedCount - Schedule.Waiting(s);
             bool allPaused = running + queued == 0 && paused > 0;
             var ws = new WidgetState
             {
@@ -316,7 +317,7 @@ namespace Dl
                 Measuring = running > 0 && s.Speed == 0,
                 Accent = Theme.AccentColor,
             };
-            string eta = !allPaused && s.Speed > 0 && total > done ? Util.Eta((total - done) / (double)s.Speed) : "";
+            string eta = !allPaused && s.Speed > 0 && total > done && Core.Measuring(s) == 0 ? Util.Eta((total - done) / (double)s.Speed) : "";
             string text = ProgressWidget.TooltipText(running, queued, paused, ws.Pct, total > 0 ? Util.Size(done) + " of " + Util.Size(total) : "", eta,
                                                      first != null ? first.Name : "", first != null && first.Total > 0 ? Math.Floor(first.Pct) + "% of " + Util.Size(first.Total) : "", ws.Speed);
             widget.SetState(ws, text);

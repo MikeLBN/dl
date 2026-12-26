@@ -348,7 +348,8 @@ namespace Dl
 
             if (busy || paused > 0)
             {
-                titleLbl.Text = running + queued + paused == 1 ? "Downloading 1 file" : "Downloading " + (running + queued + paused) + " files";
+                int active = running + queued + paused - scheduled;
+                titleLbl.Text = active == 0 ? Fmt.Count(scheduled, "download", "downloads") + " scheduled" : active == 1 ? "Downloading 1 file" : "Downloading " + active + " files";
                 subLbl.Text = "To " + DaemonOptions.DownloadDir + (s.Seeding > 0 ? Util.Dot + s.Seeding + " seeding" : "");
             }
             else
@@ -367,7 +368,9 @@ namespace Dl
             int bFiles; long bFetched; double bSecs;
             bool batchStats = finishedBatch && Core.BatchStats(s, out bFiles, out bFetched, out bSecs);
             if (total > 0 && !batchStats) st.Add(Util.Size(done) + " of " + Util.Size(total) + (unknown > 0 ? " (+" + unknown + " of unknown size)" : ""));
-            if (busy && s.Speed > 0 && total > done) st.Add(Util.Eta((total - done) / (double)s.Speed));
+            int measuring = Core.Measuring(s);
+            if (busy && measuring > 0) st.Add("measuring " + Fmt.Count(measuring, "waiting download", "waiting downloads") + "\u2026");
+            else if (busy && s.Speed > 0 && total > done) st.Add(Util.Eta((total - done) / (double)s.Speed));
             string avg = "";
             if (!busy && rows.Count > 0 && paused == 0)
             {
