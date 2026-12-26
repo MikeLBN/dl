@@ -58,8 +58,9 @@ namespace Dl
             Fluent.FillRound(g, hover ? Fluent.FillHover : Theme.Card, r, 6 * k);
             Fluent.DrawRound(g, Theme.CardBorder, r, 6 * k, 1f);
             int pad = (int)(16 * k);
-            string badge = copied ? "\u2713 Copied" : "Copy";
-            int bw = TextRenderer.MeasureText(badge, Font).Width + pad;
+            string badge = copied ? "Copied" : "Copy";
+            int isz = Font.Height, gap = (int)(6 * k);
+            int bw = TextRenderer.MeasureText(badge, Font).Width + isz + gap + pad;
             int top = Font.Height / 2 + 2;
             using (var m = Mono)
             {
@@ -69,8 +70,11 @@ namespace Dl
                     TextRenderer.DrawText(g, note, Font, new Rectangle(pad, top + m.Height, Width - pad * 2 - bw, Font.Height), Theme.Muted,
                         TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine);
             }
-            TextRenderer.DrawText(g, badge, Font, new Rectangle(Width - pad - bw, 0, bw, Height), copied ? Theme.Green : (hover ? Theme.AccentColor : Theme.Muted),
-                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            Color bc = copied ? Theme.Green : (hover ? Theme.AccentColor : Theme.Muted);
+            int bx = Width - pad - bw + pad / 2;
+            FluentIcons.Draw(g, copied ? "checkmark" : "copy", new RectangleF(bx, (Height - isz) / 2f, isz, isz), bc);
+            TextRenderer.DrawText(g, badge, Font, new Rectangle(bx + isz + gap, 0, bw - isz - gap, Height), bc,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.NoPrefix);
             if (Focused && ShowFocusCues) Fluent.FocusRing(g, this, 6 * k);
         }
     }

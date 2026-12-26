@@ -17,7 +17,6 @@ namespace Dl
 
         readonly Dictionary<string, Download> rows = new Dictionary<string, Download>();
         readonly Font bold, small;
-        readonly Font icons;
         readonly ToolTip tip = new ToolTip { InitialDelay = 500, ReshowDelay = 100 };
         int hover = -1, hoverButton = -1;
         string order = "";
@@ -33,7 +32,6 @@ namespace Dl
             Font = Theme.UI(9.75f);
             bold = Theme.Semi(9.75f);
             small = Theme.UI(8.25f);
-            icons = Theme.Icons(10f);
             ItemHeight = 58;
             Theme.DarkControl(this);
         }
@@ -320,26 +318,36 @@ namespace Dl
             }
         }
 
+        static string MenuIcon(string action)
+        {
+            switch (action)
+            {
+                case "open": return "open";
+                case "top": return "chevron_double_up";
+                case "up": return "arrow_up";
+                case "down": return "arrow_down";
+                case "bottom": return "chevron_double_down";
+                case "copy": return "link";
+                default: return IconFor(action);
+            }
+        }
+
+        /// <summary>The Fluent icon for a row button.</summary>
+        public static string IconFor(string action)
+        {
+            switch (action)
+            {
+                case "pause": return "pause";
+                case "resume": return "play";
+                case "retry": return "arrow_clockwise";
+                case "folder": return "folder_open";
+                default: return "dismiss";
+            }
+        }
+
         void DrawGlyph(Graphics g, string action, Rectangle r, Color c, float k)
         {
-            string glyph = action == "pause" ? Theme.GlyphPause : action == "resume" ? Theme.GlyphPlay : action == "retry" ? Theme.GlyphRetry
-                         : action == "folder" ? Theme.GlyphFolder : Theme.GlyphClose;
-            if (icons != null)
-            {
-                TextRenderer.DrawText(g, glyph, icons, r, c, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | InBuffer);
-                return;
-            }
-            // no icon font: simple drawn marks
-            int m = r.Width / 3;
-            using (var pen = new Pen(c, 1.5f * k))
-            using (var b = new SolidBrush(c))
-            {
-                if (action == "pause") { g.FillRectangle(b, r.Left + m, r.Top + m, 2.5f * k, r.Height - 2 * m); g.FillRectangle(b, r.Right - m - 2.5f * k, r.Top + m, 2.5f * k, r.Height - 2 * m); }
-                else if (action == "resume") g.FillPolygon(b, new[] { new PointF(r.Left + m, r.Top + m), new PointF(r.Right - m, r.Top + r.Height / 2f), new PointF(r.Left + m, r.Bottom - m) });
-                else if (action == "retry") g.DrawArc(pen, r.Left + m, r.Top + m, r.Width - 2 * m, r.Height - 2 * m, 40, 290);
-                else if (action == "folder") g.DrawRectangle(pen, r.Left + m, r.Top + m + 1, r.Width - 2 * m, r.Height - 2 * m - 2);
-                else { g.DrawLine(pen, r.Left + m, r.Top + m, r.Right - m, r.Bottom - m); g.DrawLine(pen, r.Right - m, r.Top + m, r.Left + m, r.Bottom - m); }
-            }
+            FluentIcons.Draw(g, IconFor(action), r, 16 * k, c);
         }
 
         // ------------------------------------------------------------------ mouse
@@ -400,11 +408,13 @@ namespace Dl
         /// <summary>Everything that can be done with one download, on right-click.</summary>
         void ShowMenu(Download d, Point at)
         {
-            var menu = new ContextMenuStrip { Renderer = new FluentMenuRenderer(), Font = Font, ShowImageMargin = false, BackColor = Theme.Card, ForeColor = Theme.Text };
+            var menu = new ContextMenuStrip { Renderer = new FluentMenuRenderer(), Font = Font, ShowImageMargin = true, BackColor = Theme.Card, ForeColor = Theme.Text };
+            int px; using (var g = CreateGraphics()) px = (int)Math.Round(16 * g.DpiX / 96f);
+            menu.ImageScalingSize = new Size(px, px);
             Action<string, string, bool> add = (text, action, on) =>
             {
                 if (!on) return;
-                var mi = new ToolStripMenuItem(text) { Padding = new Padding(0, 3, 0, 3) };
+                var mi = new ToolStripMenuItem(text) { Padding = new Padding(0, 3, 0, 3), Image = FluentIcons.Bitmap(MenuIcon(action), px, Theme.Text) };
                 mi.Click += (s, e) => Fire(d, action);
                 menu.Items.Add(mi);
             };
@@ -431,7 +441,7 @@ namespace Dl
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { bold.Dispose(); small.Dispose(); if (icons != null) icons.Dispose(); tip.Dispose(); }
+            if (disposing) { bold.Dispose(); small.Dispose(); tip.Dispose(); }
             base.Dispose(disposing);
         }
     }

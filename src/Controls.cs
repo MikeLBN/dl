@@ -117,13 +117,6 @@ namespace Dl
         }
         public static Font UI(float size) { return new Font(FirstInstalled("Segoe UI Variable Text", "Segoe UI"), size, FontStyle.Regular); }
         public static Font Semi(float size) { return new Font(FirstInstalled("Segoe UI Variable Text Semibold", "Segoe UI Semibold"), size, FontStyle.Regular); }
-        /// <summary>Windows' own icon font (Segoe Fluent Icons on 11, Segoe MDL2 Assets on 10); null if neither is installed.</summary>
-        public static Font Icons(float size)
-        {
-            string f = FirstInstalled("Segoe Fluent Icons", "Segoe MDL2 Assets", "");
-            return f.Length == 0 ? null : new Font(f, size, FontStyle.Regular);
-        }
-        public const string GlyphPause = "\uE769", GlyphPlay = "\uE768", GlyphClose = "\uE711", GlyphRetry = "\uE72C", GlyphFolder = "\uE838", GlyphDown = "\uE896";
         public static Font Light(float size) { return new Font(FirstInstalled("Segoe UI Variable Display Light", "Segoe UI Light"), size, FontStyle.Regular); }
 
         public static GraphicsPath Rounded(RectangleF r, float radius)
@@ -333,11 +326,11 @@ namespace Dl
         {
             switch (k)
             {
-                case LogKind.Ok: return "✔";
-                case LogKind.Err: return "✖";
-                case LogKind.Warn: return "⚠";
-                case LogKind.Head: return "▶";
-                default: return "•";
+                case LogKind.Ok: return "log_ok";
+                case LogKind.Err: return "log_error";
+                case LogKind.Warn: return "log_warning";
+                case LogKind.Head: return "log_heading";
+                default: return "log_info";
             }
         }
         static Color GlyphColor(LogKind k)
@@ -371,7 +364,8 @@ namespace Dl
             var entry = (LogEntry)Items[e.Index];
             var f = entry.Kind == LogKind.Head ? bold : Font;
             int top = e.Bounds.Top + (entry.Kind == LogKind.Head ? 9 : 2);
-            TextRenderer.DrawText(e.Graphics, Glyph(entry.Kind), f, new Point(e.Bounds.Left, top), GlyphColor(entry.Kind), TextFormatFlags.NoPrefix);
+            float isz = (float)Math.Round(f.Height * 0.95);
+            FluentIcons.Draw(e.Graphics, Glyph(entry.Kind), new RectangleF(e.Bounds.Left, top + (f.Height - isz) / 2f, isz, isz), GlyphColor(entry.Kind));
             var r = new Rectangle(e.Bounds.Left + GlyphWidth, top, e.Bounds.Width - GlyphWidth - 4, e.Bounds.Bottom - top);
             TextRenderer.DrawText(e.Graphics, entry.Text, f, r, entry.Kind == LogKind.Err ? Theme.Red : Theme.Text,
                                   TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix);

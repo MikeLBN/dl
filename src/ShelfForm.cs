@@ -118,13 +118,8 @@ namespace Dl
             // a small arrow mark: blue for links, teal for magnets and torrents
             int h = e.Bounds.Height, cy = e.Bounds.Top + h / 2, d = Font.Height / 2 + 2;
             Color mc = item.IsMagnet || item.Kind == LinkKind.Torrent ? Theme.SeedColor : item.Kind == LinkKind.Metalink ? Theme.Amber : Theme.AccentColor;
-            float mx = e.Bounds.Left + 6, mw = d * 1.0f;
-            using (var pen = new Pen(mc, 1.5f) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-            {
-                g.DrawLine(pen, mx + mw / 2, cy - d / 2f, mx + mw / 2, cy + d / 2f - 2);
-                g.DrawLines(pen, new[] { new PointF(mx + 1, cy), new PointF(mx + mw / 2, cy + d / 2f - 1), new PointF(mx + mw - 1, cy) });
-                g.DrawLine(pen, mx, cy + d / 2f + 1.5f, mx + mw, cy + d / 2f + 1.5f);
-            }
+            float mx = e.Bounds.Left + 4, mw = Font.Height;
+            FluentIcons.Draw(g, item.IsMagnet || item.Kind == LinkKind.Torrent ? "link" : "arrow_download", new RectangleF(mx, cy - mw / 2f, mw, mw), mc);
 
             var x = XRect(e.Bounds);
             int left = (int)(mx + mw) + 10;
@@ -141,12 +136,7 @@ namespace Dl
             if (hot)
                 using (var p = Theme.Rounded(new RectangleF(x.X, x.Y, x.Width, x.Height), 4))
                 using (var b = new SolidBrush(Color.FromArgb(Theme.Dark ? 40 : 24, Theme.Red))) g.FillPath(b, p);
-            int m = x.Width / 3;
-            using (var pen = new Pen(hot ? Theme.Red : Theme.Muted, 1.5f))
-            {
-                g.DrawLine(pen, x.Left + m, x.Top + m, x.Right - m, x.Bottom - m);
-                g.DrawLine(pen, x.Right - m, x.Top + m, x.Left + m, x.Bottom - m);
-            }
+            FluentIcons.Draw(g, "dismiss", x, Math.Min(x.Width, Font.Height), hot ? Theme.Red : Theme.Muted);
         }
 
         void SetHover(int index, bool onX)

@@ -188,8 +188,35 @@ It is not an official product of Anthropic, of the aria2 project, or of any comp
 
 - .NET Framework 4.8 (part of Windows) - Windows Forms, and System.Web.Extensions for reading aria2's JSON
 - [aria2](https://github.com/aria2/aria2), by Tatsuhiro Tsujikawa and contributors - **needed, not included** (since v1.0.1). dl runs `aria2c.exe` as a separate program and does not change it. When you ask it to, dl downloads the official aria2 1.37.0 Windows build from aria2's GitHub releases, together with its license files. aria2 is free software under the GNU General Public License, version 2 or later, with the OpenSSL exception; its source code is at <https://github.com/aria2/aria2>
-- Windows' own icon font (Segoe Fluent Icons / Segoe MDL2 Assets) and Segoe UI, part of Windows
+- [Fluent UI System Icons](https://github.com/microsoft/fluentui-system-icons) by Microsoft - the icons in dl and on its website. Only the icons dl uses are built in, as vector outlines (`src/FluentIcons.cs`, made by `tools/fluent-icons.py`). MIT License, notice below
+- Segoe UI, part of Windows
 
 ## License
 
-dl itself: [MIT](LICENSE). aria2 (not part of dl): GPL-2.0-or-later.
+dl itself: [MIT](LICENSE). Fluent UI System Icons: MIT, Microsoft (notice below). aria2 (not part of dl): GPL-2.0-or-later.
+
+### Fluent UI System Icons license
+
+```
+MIT License
+
+Copyright (c) 2020 Microsoft Corporation
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```

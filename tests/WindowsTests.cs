@@ -597,6 +597,32 @@ static partial class Tests
         Settings.Set("DownloadDir", "");
     }
 
+    /// <summary>Every Fluent icon draws, and a sheet of them is saved with the other pictures.</summary>
+    static void IconSheet(string suffix)
+    {
+        var names = FluentIcons.Names.OrderBy(n => n).ToList();
+        int cell = 96, cols = 6, rows = (names.Count + cols - 1) / cols;
+        using (var bmp = new Bitmap(cols * cell, rows * cell))
+        using (var g = Graphics.FromImage(bmp))
+        using (var f = Theme.UI(7.5f))
+        {
+            g.Clear(Theme.Back);
+            for (int i = 0; i < names.Count; i++)
+            {
+                int x = (i % cols) * cell, y = (i / cols) * cell;
+                FluentIcons.Draw(g, names[i], new RectangleF(x + 32, y + 14, 32, 32), Theme.Text);
+                TextRenderer.DrawText(g, names[i], f, new Rectangle(x, y + 54, cell, 30), Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.WordBreak);
+                int ink = 0;
+                using (var one = FluentIcons.Bitmap(names[i], 20, Color.Black))
+                    for (int yy = 0; yy < 20; yy++) for (int xx = 0; xx < 20; xx++) if (one.GetPixel(xx, yy).A > 128) ink++;
+                Check(ink > 10, "icon: " + names[i] + " draws (" + ink + " px)");
+            }
+            string dir = Path.Combine(AppPaths.ExeDir, "shots");
+            Directory.CreateDirectory(dir);
+            bmp.Save(Path.Combine(dir, "icons-" + suffix + ".png"), ImageFormat.Png);
+        }
+    }
+
     static void WidgetWindowTests(string suffix)
     {
         try
@@ -703,10 +729,12 @@ static partial class Tests
         Theme.Init();
         WindowTests("light");
         WidgetWindowTests("light");
+        IconSheet("light");
         Settings.Set("Theme", "dark");
         Theme.Init();
         WindowTests("dark");
         WidgetWindowTests("dark");
+        IconSheet("dark");
         Settings.Set("Theme", "system");
     }
 

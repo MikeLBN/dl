@@ -183,11 +183,13 @@ namespace Dl
             if (tray == null)
             {
                 tray = new NotifyIcon { Icon = Theme.MakeIcon() };
-                var menu = new ContextMenuStrip();
-                menu.Items.Add("Open the downloads", null, (x, e) => ShowMain());
-                menu.Items.Add("Start them now", null, (x, e) => { Core.ResumeAll(); ShowMain(); });
+                var menu = new ContextMenuStrip { Renderer = new FluentMenuRenderer(), BackColor = Theme.Card, ForeColor = Theme.Text, Font = Theme.UI(9.75f) };
+                int px; using (var g = Graphics.FromHwnd(IntPtr.Zero)) px = (int)Math.Round(16 * g.DpiX / 96f);
+                menu.ImageScalingSize = new Size(px, px);
+                menu.Items.Add("Open the downloads", FluentIcons.Bitmap("arrow_download", px, Theme.Text), (x, e) => ShowMain());
+                menu.Items.Add("Start them now", FluentIcons.Bitmap("play", px, Theme.Text), (x, e) => { Core.ResumeAll(); ShowMain(); });
                 menu.Items.Add(new ToolStripSeparator());
-                menu.Items.Add("Quit dl", null, (x, e) => Quit());
+                menu.Items.Add("Quit dl", FluentIcons.Bitmap("power", px, Theme.Text), (x, e) => Quit());
                 tray.ContextMenuStrip = menu;
                 tray.MouseClick += (x, e) => { if (e.Button == MouseButtons.Left) ShowMain(); };
                 tray.BalloonTipClicked += (x, e) => ShowMain();

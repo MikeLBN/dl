@@ -208,8 +208,8 @@ namespace Dl
             if (on)
             {
                 Fluent.FillRound(g, !Enabled ? Fluent.Disabled : hover ? Fluent.Hover(Accent) : Accent, r, 4 * k);
-                using (var pen = new Pen(Theme.OnAccent, 1.6f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
-                    g.DrawLines(pen, new[] { new PointF(r.X + box * 0.24f, y + box * 0.52f), new PointF(r.X + box * 0.42f, y + box * 0.70f), new PointF(r.X + box * 0.76f, y + box * 0.32f) });
+                float m = box * 0.14f;
+                FluentIcons.Draw(g, "checkmark", new RectangleF(r.X + m, r.Y + m, r.Width - 2 * m, r.Height - 2 * m), Theme.OnAccent);
             }
             else
             {
@@ -331,9 +331,8 @@ namespace Dl
             int pad = (int)(11 * k);
             TextRenderer.DrawText(g, items[index], Font, new Rectangle(pad, 0, Width - pad * 3, Height), Theme.Text,
                 TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-            float cx = Width - pad - 4 * k, cy = Height / 2f;
-            using (var pen = new Pen(Theme.Muted, 1.3f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                g.DrawLines(pen, new[] { new PointF(cx - 4 * k, cy - 2 * k), new PointF(cx, cy + 2 * k), new PointF(cx + 4 * k, cy - 2 * k) });
+            float isz = 16 * k;
+            FluentIcons.Draw(g, "chevron_down", new RectangleF(Width - pad - isz + 2 * k, (Height - isz) / 2f, isz, isz), Theme.Muted);
             if (Focused && ShowFocusCues) Fluent.FocusRing(g, this, 4 * k);
         }
     }
@@ -374,9 +373,8 @@ namespace Dl
             using (var f = Theme.UI(Font.SizeInPoints * 0.88f))
                 TextRenderer.DrawText(g, note, f, new Rectangle(pad, Height / 2 + (int)(3 * k), Width - pad * 3, Height / 2 - (int)(3 * k)), Theme.Muted,
                     TextFormatFlags.Top | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
-            float cx = Width - pad, cy = Height / 2f;
-            using (var pen = new Pen(Theme.Muted, 1.3f * k) { StartCap = LineCap.Round, EndCap = LineCap.Round })
-                g.DrawLines(pen, new[] { new PointF(cx - 2 * k, cy - 4 * k), new PointF(cx + 2 * k, cy), new PointF(cx - 2 * k, cy + 4 * k) });
+            float isz = 16 * k;
+            FluentIcons.Draw(g, "chevron_right", new RectangleF(Width - pad - isz / 2f - 2 * k, (Height - isz) / 2f, isz, isz), Theme.Muted);
             if (Focused && ShowFocusCues) Fluent.FocusRing(g, this, 6 * k);
         }
     }
