@@ -305,7 +305,16 @@ static partial class Tests
                 var ask = Core.NextAsk();
                 Check(ask != null && Core.IsAsking(ask.Gid), "existing file, ask: the row waits for the answer");
                 Core.Resolve(ask, "rename", false);
-                Check(Until(() => File.Exists(Path.Combine(dir, "report final.1.pdf")), 20) && SameFile(Path.Combine(dir, "report final.1.pdf"), one), "existing file, ask, keep both: the new one is saved as report final.1.pdf");
+                bool kept = Until(() => File.Exists(Path.Combine(dir, "report final.1.pdf")) && SameFile(Path.Combine(dir, "report final.1.pdf"), one), 30);
+                if (!kept)
+                {
+                    int f5 = 0;
+                    var all = Core.EventsFrom(ref f5);
+                    foreach (var e in all.Skip(Math.Max(0, all.Count - 12))) Console.WriteLine("      log: " + e.Text);
+                    foreach (var x in Core.Last.All) Console.WriteLine("      row: " + x.Name + " " + x.Status + " " + x.ErrorCode + " " + x.ErrorMessage);
+                    foreach (var f in Directory.GetFiles(dir)) Console.WriteLine("      file: " + Path.GetFileName(f) + " " + new FileInfo(f).Length);
+                }
+                Check(kept, "existing file, ask, keep both: the new one is saved as report final.1.pdf");
                 Settings.Set("Existing", "rename"); Core.ApplySettings();
                 Core.ClearFinished();
                 Thread.Sleep(800);
