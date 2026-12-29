@@ -54,8 +54,10 @@ namespace Dl
                 // another dl runs aria2: hand the request over and let it come to the front
                 string file = Forward(r);
                 // it may have been closing right then - if nobody picks the request up, take over
-                for (int i = 0; i < 30 && File.Exists(file); i++) Thread.Sleep(100);
-                if (!File.Exists(file) || !Enter(2000)) return 0;
+                bool mine = false;
+                for (int i = 0; i < 100 && !mine && File.Exists(file); i++) mine = Enter(50);
+                if (!mine) return 0;
+                if (!File.Exists(file)) { mutex.ReleaseMutex(); return 0; }      // it was read after all
                 r = null;                       // the request is in the inbox: this dl reads it from there
             }
             if (r != null && r.Command == "quit") { mutex.ReleaseMutex(); return 0; }
@@ -107,7 +109,7 @@ namespace Dl
             if (!IsRunning()) return true;
             Inbox.Post(new Request { Command = "quit" });
             var sw = Stopwatch.StartNew();
-            while (sw.ElapsedMilliseconds < ms) { if (!IsRunning()) return true; Thread.Sleep(200); }
+            while (sw.ElapsedMilliseconds < ms) { if (!IsRunning()) return true; Thread.Sleep(50); }
             return false;
         }
     }

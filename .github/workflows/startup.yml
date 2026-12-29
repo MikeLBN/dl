@@ -1,0 +1,28 @@
+name: timing (temporary)
+on:
+  push:
+    branches: [ snappier ]
+jobs:
+  time:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: cmd
+        run: build.bat
+      - name: Old release against new build
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo MikeLBN/dl --pattern dl.zip
+          Expand-Archive dl.zip old; mkdir new | Out-Null; copy build\dl.exe new\
+          gh release download release-1.37.0 --repo aria2/aria2 --pattern "*win-64bit*.zip"
+          Expand-Archive aria2-*.zip a2
+          $x = (Get-ChildItem a2 -Recurse -Filter aria2c.exe)[0].FullName
+          copy $x old\; copy $x new\
+          python bench\bench.py 7
+      - name: Tests
+        if: always()
+        shell: cmd
+        run: build\Tests.exe

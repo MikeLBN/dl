@@ -278,6 +278,9 @@ namespace Dl
             catch { }
         }
 
+        /// <summary>A new reading or log line came in: show it without waiting for the timer.</summary>
+        public void RefreshNow() { if (Visible) Tick(); }
+
         // ------------------------------------------------------------------ 4 times a second
         void Tick()
         {

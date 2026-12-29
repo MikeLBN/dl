@@ -23,6 +23,10 @@ namespace Dl
         readonly Timer timer;
         readonly Stopwatch clock = Stopwatch.StartNew();
         bool everReady, askedAria2;
+        readonly Control ui = new Control();          // brings news from the background threads to this one
+        readonly System.Threading.EventWaitHandle wake;
+        readonly System.Threading.RegisteredWaitHandle wakeWait;
+        int refreshing;
 
         public DlContext()
         {
@@ -30,7 +34,33 @@ namespace Dl
             timer = new Timer { Interval = 300 };
             timer.Tick += (s, e) => Tick();
             timer.Start();
+            // the timer is only the fallback: requests and new readings show as they come in
+            var h = ui.Handle;
+            Core.Updated += RefreshSoon;
+            try
+            {
+                wake = new System.Threading.EventWaitHandle(false, System.Threading.EventResetMode.AutoReset, Inbox.WakeName);
+                wakeWait = System.Threading.ThreadPool.RegisterWaitForSingleObject(wake, (s, timedOut) => RefreshSoon(), null, -1, false);
+            }
+            catch { }
             Microsoft.Win32.SystemEvents.SessionEnding += (s, e) => Core.Stop();
+        }
+
+        /// <summary>Updates the windows now (from any thread; several calls at once count as one).</summary>
+        void RefreshSoon()
+        {
+            if (Exiting || System.Threading.Interlocked.Exchange(ref refreshing, 1) == 1) return;
+            try
+            {
+                ui.BeginInvoke(new Action(() =>
+                {
+                    System.Threading.Interlocked.Exchange(ref refreshing, 0);
+                    if (Exiting) return;
+                    if (main != null && !main.IsDisposed) main.RefreshNow();
+                    Tick();
+                }));
+            }
+            catch { System.Threading.Interlocked.Exchange(ref refreshing, 0); }
         }
 
         // ------------------------------------------------------------------ requests (this start, and later ones from the inbox)
