@@ -253,6 +253,9 @@ namespace Dl
         /// <summary>One running dl per data folder: a portable copy runs next to the installed one without mixing them up.</summary>
         public static string MutexName { get { return @"Local\dl-" + Hash(AppPaths.Data.TrimEnd('\\').ToLowerInvariant()); } }
 
+        /// <summary>Set after a request is written, so the running dl reads it at once.</summary>
+        public static string WakeName { get { return MutexName + "-wake"; } }
+
         public static string Hash(string s)
         {
             uint h = 2166136261;
@@ -267,6 +270,12 @@ namespace Dl
             string tmp = Path.Combine(Folder, DateTime.UtcNow.Ticks.ToString("D20") + "-" + Guid.NewGuid().ToString("N").Substring(0, 6));
             File.WriteAllText(tmp + ".tmp", r.Serialize(), new UTF8Encoding(false));
             File.Move(tmp + ".tmp", tmp + ".req");      // complete files only: the reader never sees half a request
+            try
+            {
+                System.Threading.EventWaitHandle h;
+                if (System.Threading.EventWaitHandle.TryOpenExisting(WakeName, out h)) using (h) h.Set();
+            }
+            catch { }                                   // it looks a few times a second anyway
             return tmp + ".req";
         }
 

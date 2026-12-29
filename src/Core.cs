@@ -24,6 +24,16 @@ namespace Dl
 
         static readonly BlockingCollection<Action> work = new BlockingCollection<Action>();
         static Thread poller, worker;
+        static readonly AutoResetEvent pollNow = new AutoResetEvent(false);
+        static volatile int quickPolls;
+
+        /// <summary>There's something new to show (a reading, a log line). Raised on background threads.</summary>
+        public static event Action Updated;
+        static void RaiseUpdated() { var u = Updated; if (u != null) try { u(); } catch { } }
+
+        /// <summary>Reads aria2's state now and once more a moment later, instead of at the next half second.</summary>
+        static void PollSoon() { quickPolls = 2; pollNow.Set(); }
+
         static volatile bool stopping;
         static readonly object logGate = new object();
         static readonly List<LogEntry> events = new List<LogEntry>();
@@ -219,6 +229,8 @@ namespace Dl
             {
                 try { a(); }
                 catch (Exception ex) { Event(LogKind.Err, ex.Message); }
+                PollSoon();             // show what it did right away
+                RaiseUpdated();
             }
         }
 
@@ -253,7 +265,8 @@ namespace Dl
             int failures = 0;
             while (!stopping)
             {
-                Thread.Sleep(500);
+                pollNow.WaitOne(quickPolls > 0 ? 100 : 500);
+                if (quickPolls > 0) quickPolls--;
                 var rpc = Rpc;
                 if (rpc == null || !Ready) continue;
                 Snapshot s;
@@ -281,6 +294,7 @@ namespace Dl
                 TrackBatch(s);
                 StartProbes(s);
                 last = s;
+                RaiseUpdated();
                 // also while scheduled downloads wait for their time: a sleeping PC wouldn't start them
                 Native.KeepAwake((s.Running > 0 || Schedule.Waiting(s) > 0) && Settings.GetBool("KeepAwake", true));
             }
@@ -590,12 +604,12 @@ namespace Dl
                 var r = WaitReady(); if (r == null) return;
                 try { r.Remove(d.Gid); } catch (Aria2Exception) { }
                 // wait until aria2 has really let go of the files
-                for (int i = 0; i < 50; i++)
+                for (int i = 0; i < 250; i++)
                 {
                     Download now = null;
                     try { now = r.Status(d.Gid); } catch { break; }
                     if (now == null || now.IsRemoved || now.IsComplete || now.IsError) { if (now != null) d = now; break; }
-                    Thread.Sleep(100);
+                    Thread.Sleep(20);
                 }
                 try { r.RemoveResult(d.Gid); } catch { }
                 int deleted = DeletePartial(d);

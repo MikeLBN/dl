@@ -38,6 +38,9 @@ namespace Dl
             req.Proxy = null;                       // localhost: never through a proxy
             req.Timeout = TimeoutMs;
             req.ReadWriteTimeout = TimeoutMs;
+            // both only cost time on this PC's own network: waiting for a "100 Continue", and holding back small packets
+            req.ServicePoint.Expect100Continue = false;
+            req.ServicePoint.UseNagleAlgorithm = false;
             byte[] data = Encoding.UTF8.GetBytes(body);
             req.ContentLength = data.Length;
             using (var s = req.GetRequestStream()) s.Write(data, 0, data.Length);
@@ -555,6 +558,17 @@ namespace Dl
             return p;
         }
 
+        /// <summary>Whether something listens on this local port. Asking Windows is instant; connecting too early costs half a second or more.</summary>
+        static bool Listening(int port)
+        {
+            try
+            {
+                foreach (var e in System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()) if (e.Port == port) return true;
+                return false;
+            }
+            catch { return true; }       // can't tell: just try
+        }
+
         /// <summary>Starts aria2c.exe and waits until it answers. Throws with a plain reason if it can't.</summary>
         public void Start(DaemonOptions o)
         {
@@ -584,6 +598,7 @@ namespace Dl
             Rpc = new Rpc(Port, Secret);
             var sw = Stopwatch.StartNew();
             Exception last = null;
+            double nextTry = 2;                     // tries anyway now and then, should Windows not list the port
             while (sw.Elapsed.TotalSeconds < 15)
             {
                 if (Proc.HasExited)
@@ -593,6 +608,8 @@ namespace Dl
                     throw new Exception("aria2c.exe stopped right after it started (exit code " + Proc.ExitCode + ")." + (why.Length > 0 ? "\r\n\r\n" + why : "") +
                                         (o.Extra.Trim().Length > 0 ? "\r\n\r\nCheck the extra aria2 options in Settings: " + o.Extra : ""));
                 }
+                if (!Listening(Port) && sw.Elapsed.TotalSeconds < nextTry) { Thread.Sleep(10); continue; }
+                nextTry = sw.Elapsed.TotalSeconds + 2;
                 try { Rpc.TimeoutMs = 1000; Version = Rpc.Version(); Rpc.TimeoutMs = 5000; return; }
                 catch (Exception ex) { last = ex; Thread.Sleep(150); }
             }
@@ -609,12 +626,15 @@ namespace Dl
                 if (!Proc.HasExited)
                 {
                     try { Rpc.TimeoutMs = 3000; Rpc.SaveSession(); } catch { }
-                    try { Rpc.Shutdown(); } catch { }
+                    // Ctrl+C ends aria2 the same clean way (partial downloads and the queue are saved), but at once:
+                    // asked over RPC it first waits 3 seconds
+                    if (!Native.SendCtrlC(Proc.Id)) { try { Rpc.Shutdown(); } catch { } }
                     if (!Proc.WaitForExit(4000)) { try { Rpc.ForceShutdown(); } catch { } }
                     if (!Proc.WaitForExit(3000)) Proc.Kill();
                 }
             }
             catch { }
+            finally { Native.AllowCtrlC(); }
             Proc = null;
         }
 

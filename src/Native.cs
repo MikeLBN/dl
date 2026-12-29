@@ -22,6 +22,25 @@ namespace Dl
         [DllImport("user32.dll")] public static extern bool AllowSetForegroundWindow(int pid);
         [DllImport("shell32.dll")] static extern int SHGetKnownFolderPath([MarshalAs(UnmanagedType.LPStruct)] Guid id, uint flags, IntPtr token, out IntPtr path);
 
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool AttachConsole(int pid);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool FreeConsole();
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool GenerateConsoleCtrlEvent(int ctrlEvent, int group);
+        [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetConsoleCtrlHandler(IntPtr handler, bool add);
+
+        /// <summary>Ctrl+C for a hidden console program, as if it was pressed in its window. False if it couldn't be sent.
+        /// dl itself ignores Ctrl+C from here on: call AllowCtrlC once the program has ended (programs dl starts inherit it).</summary>
+        public static bool SendCtrlC(int pid)
+        {
+            try
+            {
+                if (!AttachConsole(pid)) return false;
+                try { return SetConsoleCtrlHandler(IntPtr.Zero, true) && GenerateConsoleCtrlEvent(0, 0); }
+                finally { FreeConsole(); }
+            }
+            catch { return false; }
+        }
+        public static void AllowCtrlC() { try { SetConsoleCtrlHandler(IntPtr.Zero, false); } catch { } }
+
         public const int WM_CLIPBOARDUPDATE = 0x031D;
 
         /// <summary>Keeps Windows from going to sleep while downloads run (the screen may still turn off).</summary>
@@ -160,14 +179,21 @@ namespace Dl
     public class TaskbarProgress
     {
         ITaskbarList3 tb;
-        public TaskbarProgress()
+        bool tried;
+        /// <summary>Connects to the taskbar on first use, so opening the window doesn't wait for it.</summary>
+        bool Ready()
         {
-            try { tb = (ITaskbarList3)new TaskbarListRCW(); tb.HrInit(); } catch { tb = null; }
+            if (!tried)
+            {
+                tried = true;
+                try { tb = (ITaskbarList3)new TaskbarListRCW(); tb.HrInit(); } catch { tb = null; }
+            }
+            return tb != null;
         }
-        public void State(IntPtr hwnd, TaskbarState s) { try { if (tb != null) tb.SetProgressState(hwnd, (int)s); } catch { } }
+        public void State(IntPtr hwnd, TaskbarState s) { try { if (Ready()) tb.SetProgressState(hwnd, (int)s); } catch { } }
         public void Value(IntPtr hwnd, double pct)
         {
-            try { if (tb != null) tb.SetProgressValue(hwnd, (ulong)Math.Max(0, Math.Min(1000, pct * 10)), 1000); } catch { }
+            try { if (Ready()) tb.SetProgressValue(hwnd, (ulong)Math.Max(0, Math.Min(1000, pct * 10)), 1000); } catch { }
         }
     }
 }
