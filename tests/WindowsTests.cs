@@ -749,8 +749,23 @@ static partial class Tests
         var mainArea = new Rectangle(0, 0, 1920, 1040);
         Eq(new Point(1920 - 24 - 84, 1040 - 24 - 84), ProgressWidget.Place(null, size, new List<Rectangle> { mainArea }, mainArea, 24), "widget: first time in the bottom-right corner");
         Eq(new Point(1920 - 84, 1040 - 84), ProgressWidget.Place(new Point(5000, 3000), size, new List<Rectangle> { mainArea }, mainArea, 24), "widget: spot on an unplugged screen comes back");
-        Eq("Paused", ProgressWidget.CenterText(new WidgetState { Paused = true, Speed = 1000 }), "widget: middle says Paused");
-        Eq("40%", ProgressWidget.CenterText(new WidgetState { Pct = 40.7 }), "widget: middle shows the percent while there's no speed");
+        Eq("55 paused", ProgressWidget.CenterText(new WidgetState { Paused = true, Pct = 55.2, Speed = 1000 }), "widget: middle says paused under the percent");
+        Eq("40 %", ProgressWidget.CenterText(new WidgetState { Pct = 40.7 }), "widget: middle shows the percent while there's no speed");
+        Eq("...", ProgressWidget.CenterText(new WidgetState { Measuring = true }), "widget: middle while measuring");
+        string n, u;
+        ProgressWidget.SpeedParts(1003 * 1024, out n, out u); Eq("0.98 MB/s", n + " " + u, "widget: speed in three digits (0.98 MB/s)");
+        ProgressWidget.SpeedParts(48.2 * 1048576, out n, out u); Eq("48.2 MB/s", n + " " + u, "widget: speed 48.2 MB/s");
+        ProgressWidget.SpeedParts(812 * 1024, out n, out u); Eq("812 KB/s", n + " " + u, "widget: speed 812 KB/s");
+        bool narrow = true, fits = true;
+        for (double v = 1; v < 5e12; v *= 1.37)
+        {
+            ProgressWidget.SpeedParts(v, out n, out u);
+            if (n.Length > 4) { narrow = false; Console.WriteLine("      too long: " + n + " " + u); }
+            foreach (float scale in new[] { 1f, 1.25f, 1.5f, 1.75f })
+                if (!ProgressWidget.TextFits(n, (int)Math.Round(ProgressWidget.BaseSize * scale))) { fits = false; Console.WriteLine("      doesn't fit: " + n + " at " + scale); }
+        }
+        Check(narrow, "widget: a speed is never more than four characters");
+        Check(fits && ProgressWidget.TextFits("100", ProgressWidget.BaseSize) && ProgressWidget.TextFits("...", ProgressWidget.BaseSize), "widget: the number fits inside the ring at 100-175% scaling, at one fixed size");
         string t = ProgressWidget.TooltipText(2, 3, 1, 37.4, "1.2 GB of 3.4 GB", "2 min 10 s left", "ubuntu.iso", "54% of 4.7 GB", 18 * 1048576);
         var lines = t.Split('\n');
         Eq("dl \u00B7 2 downloading, 3 waiting, 1 paused \u00B7 37%", lines[0], "tooltip: counts and percent");

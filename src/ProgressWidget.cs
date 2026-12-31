@@ -200,12 +200,45 @@ namespace Dl
         public static bool Shows(bool enabled, bool dlWindowActive, bool busy) { return enabled && busy && !dlWindowActive; }
 
         // ------------------------------------------------------------------ drawing
-        public static string CenterText(WidgetState s)
+        // the middle always uses these two sizes, whatever it says, so the text never changes size
+        public const float NumberPt = 12f, WordPt = 7.5f;
+
+        /// <summary>The middle of the widget: a number and the word under it. Speed: "48.2" "MB/s"; before any speed: "37" "%";
+        /// paused: "55" "paused"; measuring: "..." and nothing.</summary>
+        public static void CenterParts(WidgetState s, out string number, out string word)
         {
-            if (s.Paused) return "Paused";
-            if (s.Speed > 0) return Util.Size(s.Speed) + "/s";
-            if (s.Measuring) return "...";
-            return Math.Floor(Math.Max(0, Math.Min(100, s.Pct))).ToString("N0") + "%";
+            string pct = Math.Floor(Math.Max(0, Math.Min(100, s.Pct))).ToString("0");
+            if (s.Paused) { number = pct; word = "paused"; return; }
+            if (s.Speed > 0) { SpeedParts(s.Speed, out number, out word); return; }
+            if (s.Measuring) { number = "..."; word = ""; return; }
+            number = pct; word = "%";
+        }
+
+        public static string CenterText(WidgetState s) { string n, w; CenterParts(s, out n, out w); return w.Length > 0 ? n + " " + w : n; }
+
+        /// <summary>A speed in at most three digits: 0.98, 48.2, 812 (the unit moves up instead of the number growing).</summary>
+        public static void SpeedParts(double bytesPerSecond, out string number, out string unit)
+        {
+            string[] units = { "B/s", "KB/s", "MB/s", "GB/s", "TB/s" };
+            double v = Math.Max(0, bytesPerSecond);
+            int u = 0;
+            while (u < units.Length - 1 && Math.Round(v) >= 1000) { v /= 1024; u++; }
+            var ci = System.Globalization.CultureInfo.InvariantCulture;
+            number = v < 10 ? (u == 0 ? v.ToString("0", ci) : v.ToString("0.00", ci)) : v < 100 ? v.ToString("0.0", ci) : v.ToString("0", ci);
+            if (number == "1000") number = "999";
+            unit = units[u];
+        }
+
+        /// <summary>For tests: the number fits inside the inner ring at this size (pixels).</summary>
+        public static bool TextFits(string number, int px)
+        {
+            float k = px / (float)BaseSize;
+            float outerW = 3.5f * k, outerInset = 1.5f * k + 5f * k, innerW = 7f * k, innerInset = outerInset + outerW + 3f * k;
+            float inner = px - 2 * (innerInset + innerW) - 4 * k;
+            using (var bmp = new Bitmap(1, 1))
+            using (var g = Graphics.FromImage(bmp))
+            using (var f = Theme.Semi(NumberPt * k / ScaleOf(g)))
+                return g.MeasureString(number, f).Width <= inner;
         }
 
         /// <summary>The widget as a picture with transparent corners (also used by the tests).</summary>
@@ -233,43 +266,25 @@ namespace Dl
                 float innerW = 7f * k, innerInset = outerInset + outerW + 3f * k;
                 DrawRing(g, px, innerInset, innerW, s.Pct, Theme.Track, ring);
 
-                // speed (number above, unit below) in the middle
-                string text = CenterText(s);
-                string top = text, bottom = "";
-                int sp = text.IndexOf(' ');
-                if (!s.Paused && sp > 0) { top = text.Substring(0, sp); bottom = text.Substring(sp + 1); }
-                float inner = px - 2 * (innerInset + innerW) - 4 * k;
-                using (var f1 = FitFont(g, top, inner, (bottom.Length > 0 ? 12f : 11f) * k / ScaleOf(g)))
-                using (var f2 = Theme.UI(7.5f * k / ScaleOf(g)))
+                // the middle: a number above, its word below, always at the same two sizes and the same places
+                string number, word;
+                CenterParts(s, out number, out word);
+                using (var f1 = Theme.Semi(NumberPt * k / ScaleOf(g)))
+                using (var f2 = Theme.UI(WordPt * k / ScaleOf(g)))
                 using (var tb = new SolidBrush(s.Paused ? Theme.Amber : Theme.Text))
-                using (var mb = new SolidBrush(Theme.Muted))
+                using (var mb = new SolidBrush(s.Paused ? Theme.Amber : Theme.Muted))
                 using (var sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap })
                 {
-                    float cy = px / 2f;
-                    if (bottom.Length == 0) g.DrawString(top, f1, tb, new RectangleF(0, cy - 12 * k, px, 24 * k), sf);
-                    else
-                    {
-                        float h1 = f1.GetHeight(g), h2 = f2.GetHeight(g);
-                        float y0 = cy - (h1 + h2 - 2 * k) / 2f;
-                        g.DrawString(top, f1, tb, new RectangleF(0, y0, px, h1), sf);
-                        g.DrawString(bottom, f2, mb, new RectangleF(0, y0 + h1 - 2 * k, px, h2), sf);
-                    }
+                    float cy = px / 2f, h1 = f1.GetHeight(g), h2 = f2.GetHeight(g);
+                    float y0 = cy - (h1 + h2 - 2 * k) / 2f;
+                    g.DrawString(number, f1, tb, new RectangleF(0, y0, px, h1), sf);
+                    if (word.Length > 0) g.DrawString(word, f2, mb, new RectangleF(0, y0 + h1 - 2 * k, px, h2), sf);
                 }
             }
             return bmp;
         }
 
         static float ScaleOf(Graphics g) { return g.DpiY / 72f * 72f / 96f; }   // font points are scaled by the bitmap's DPI (96 for a new bitmap)
-
-        static Font FitFont(Graphics g, string text, float width, float size)
-        {
-            for (float s = size; ; s -= 0.5f)
-            {
-                var f = Theme.Semi(Math.Max(5f, s));
-                if (s <= 5f || g.MeasureString(text, f).Width <= width) return f;
-                f.Dispose();
-            }
-        }
 
         static Color Lighter(Color c) { return Theme.Dark ? ControlPaint.Light(c, 0.3f) : ControlPaint.Light(c, 0.25f); }
 
