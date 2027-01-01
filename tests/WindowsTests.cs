@@ -656,6 +656,16 @@ static partial class Tests
                     }
                 strip.Save(Path.Combine(dir, "widget-" + suffix + ".png"), ImageFormat.Png);
             }
+            using (var tip = new WidgetTip())
+            {
+                tip.SetText(ProgressWidget.TooltipText(2, 3, 0, 37, "1.2 GB of 3.4 GB", "4 min left", "linuxmint-22-cinnamon-64bit.iso", "64%", 18.2 * 1048576));
+                Check(tip.Width > 150 && tip.Height > 60, "widget tooltip: sized to its text (" + tip.Width + "x" + tip.Height + ")");
+                using (var pic = tip.Picture())
+                {
+                    Check(pic.GetPixel(pic.Width / 2, pic.Height - 3).ToArgb() == Theme.Card.ToArgb(), "widget tooltip: themed background (" + suffix + ")");
+                    pic.Save(Path.Combine(dir, "widget-tip-" + suffix + ".png"), ImageFormat.Png);
+                }
+            }
             using (var host = new Form { Text = "dl widget test host", StartPosition = FormStartPosition.Manual, Location = new Point(100, 100), Size = new Size(300, 200), ShowInTaskbar = false })
             using (var w = new ProgressWidget())
             {

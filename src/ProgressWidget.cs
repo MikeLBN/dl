@@ -28,9 +28,12 @@ namespace Dl
 
         public event EventHandler Clicked;
         WidgetState state = new WidgetState();
-        readonly ToolTip tip = new ToolTip { ShowAlways = true, InitialDelay = 400, ReshowDelay = 200, AutoPopDelay = 30000 };
+        // the tooltip in dl's own look, shown after the pointer rests on the widget for 400 ms
+        readonly WidgetTip tip = new WidgetTip();
+        readonly Timer hoverTimer = new Timer { Interval = 400 };
         string tipText = "";
         int tipAt;
+        bool hovering;
         Point downAt, formAt;
         bool down, dragged;
 
@@ -44,7 +47,12 @@ namespace Dl
             int px = Px;
             Size = new Size(px, px);
             Location = StartLocation(Size);
+            hoverTimer.Tick += (o, e) => { hoverTimer.Stop(); if (hovering && !down) { tip.SetText(tipText); tip.ShowNear(Bounds); } };
         }
+
+        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); hovering = true; hoverTimer.Stop(); hoverTimer.Start(); }
+        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); hovering = false; hoverTimer.Stop(); tip.Hide(); }
+        protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); if (!Visible) { hovering = false; hoverTimer.Stop(); tip.Hide(); } }
 
         /// <summary>Diameter in pixels for the current screen scaling.</summary>
         public static int Px { get { using (var g = Graphics.FromHwnd(IntPtr.Zero)) return (int)Math.Round(BaseSize * g.DpiX / 96f); } }
@@ -78,7 +86,10 @@ namespace Dl
             if (changed && IsHandleCreated) Redraw();
             // the text changes every few hundred ms (bytes done); once a second is plenty and doesn't flicker
             if (tooltip != tipText && (tipText.Length == 0 || unchecked(Environment.TickCount - tipAt) >= 1000))
-            { tipText = tooltip; tipAt = Environment.TickCount; tip.SetToolTip(this, tooltip); }
+            {
+                tipText = tooltip; tipAt = Environment.TickCount;
+                if (tip.Visible) { tip.SetText(tooltip); tip.ShowNear(Bounds); }
+            }
         }
 
         static bool Differs(WidgetState a, WidgetState b)
@@ -141,7 +152,7 @@ namespace Dl
             if (!down) return;
             var p = Cursor.Position;
             int dx = p.X - downAt.X, dy = p.Y - downAt.Y;
-            if (!dragged && (Math.Abs(dx) > SystemInformation.DragSize.Width / 2 || Math.Abs(dy) > SystemInformation.DragSize.Height / 2)) { dragged = true; tip.Hide(this); }
+            if (!dragged && (Math.Abs(dx) > SystemInformation.DragSize.Width / 2 || Math.Abs(dy) > SystemInformation.DragSize.Height / 2)) { dragged = true; hoverTimer.Stop(); tip.Hide(); }
             if (dragged) Location = new Point(formAt.X + dx, formAt.Y + dy);
         }
 
@@ -343,7 +354,7 @@ namespace Dl
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing) tip.Dispose();
+            if (disposing) { hoverTimer.Dispose(); tip.Dispose(); }
             base.Dispose(disposing);
         }
     }
